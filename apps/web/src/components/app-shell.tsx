@@ -2,21 +2,30 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+
+import {
+  usePathname,
+  useRouter,
+} from 'next/navigation';
+
 import {
   CalendarDays,
   ChevronRight,
   CircleHelp,
   FolderKanban,
   LayoutDashboard,
+  Link2,
   LogOut,
   Plus,
   Settings2,
-  UsersRound,
 } from 'lucide-react';
 
 import { apiRequest } from '@/lib/api-client';
-import type { User, Workspace } from '@/lib/types';
+
+import type {
+  User,
+  Workspace,
+} from '@/lib/types';
 
 type Props = {
   user: User;
@@ -35,6 +44,11 @@ const navigation = [
     href: '/workspaces',
     icon: FolderKanban,
   },
+  {
+    label: 'Social accounts',
+    href: '/social-accounts',
+    icon: Link2,
+  },
 ];
 
 export function AppShell({
@@ -43,6 +57,7 @@ export function AppShell({
   children,
 }: Props) {
   const pathname = usePathname();
+  const router = useRouter();
 
   async function signOut() {
     try {
@@ -50,7 +65,8 @@ export function AppShell({
         method: 'POST',
       });
     } finally {
-      window.location.assign('/login');
+      router.replace('/login');
+      router.refresh();
     }
   }
 
@@ -62,7 +78,10 @@ export function AppShell({
             href="/dashboard"
             className="text-[27px] font-extrabold tracking-[-0.055em]"
           >
-            post<span className="text-[#ff855c]">pilot.</span>
+            post
+            <span className="text-[#ff855c]">
+              pilot.
+            </span>
           </Link>
 
           <p className="mt-1 text-[10px] tracking-[.18em] text-white/40">
@@ -76,28 +95,37 @@ export function AppShell({
           </p>
 
           <nav className="space-y-1">
-            {navigation.map(({ label, href, icon: Icon }) => {
-              const active = pathname === href;
+            {navigation.map(
+              ({ label, href, icon: Icon }) => {
+                const active = pathname === href;
 
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  aria-current={active ? 'page' : undefined}
-                  className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${
-                    active
-                      ? 'bg-[#ff855c] font-semibold text-white'
-                      : 'text-white/65 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <Icon size={18} />
-                  {label}
-                  {active && (
-                    <ChevronRight size={14} className="ml-auto" />
-                  )}
-                </Link>
-              );
-            })}
+                return (
+                  <Link
+                    key={href}
+                    href={href}
+                    aria-current={
+                      active ? 'page' : undefined
+                    }
+                    className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${
+                      active
+                        ? 'bg-[#ff855c] font-semibold text-white'
+                        : 'text-white/65 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Icon size={18} />
+
+                    {label}
+
+                    {active && (
+                      <ChevronRight
+                        size={14}
+                        className="ml-auto"
+                      />
+                    )}
+                  </Link>
+                );
+              },
+            )}
           </nav>
 
           <div className="mt-8 border-t border-white/10 pt-6">
@@ -109,11 +137,6 @@ export function AppShell({
               <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-white/35">
                 <CalendarDays size={18} />
                 Content calendar
-              </div>
-
-              <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-white/35">
-                <UsersRound size={18} />
-                Social channels
               </div>
 
               <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-white/35">
@@ -134,6 +157,7 @@ export function AppShell({
               <p className="truncate text-sm font-semibold">
                 {user.name || 'PostPilot user'}
               </p>
+
               <p className="truncate text-xs text-white/50">
                 {user.email}
               </p>
@@ -141,6 +165,7 @@ export function AppShell({
           </div>
 
           <button
+            type="button"
             onClick={signOut}
             className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-sm text-white/65 hover:bg-white/10"
           >
@@ -164,7 +189,10 @@ export function AppShell({
                 className="flex max-w-[190px] items-center gap-2 rounded-xl border border-[#e7e8ed] bg-[#fbfbfc] px-3 py-2 text-sm font-medium text-[#354052] hover:border-[#f47a4c]"
               >
                 <span className="h-2 w-2 shrink-0 rounded-full bg-[#ff855c]" />
-                <span className="truncate">{workspace.name}</span>
+
+                <span className="truncate">
+                  {workspace.name}
+                </span>
               </Link>
             ))}
 
@@ -177,7 +205,11 @@ export function AppShell({
             </Link>
 
             <div className="ml-auto flex items-center gap-3">
-              <CircleHelp size={18} className="text-[#a0a5af]" />
+              <CircleHelp
+                size={18}
+                className="text-[#a0a5af]"
+              />
+
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff0e9] text-sm font-bold text-[#e66e45]">
                 {(user.name || user.email)[0]?.toUpperCase()}
               </div>

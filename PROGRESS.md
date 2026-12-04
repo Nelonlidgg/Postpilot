@@ -7,8 +7,8 @@
 - [x] Phase 01 - Backend foundation and database
 - [x] Phase 02 - Authentication and user management
 - [x] Phase 03 - Workspace management and RBAC
-- [ ] Phase 04 - Frontend foundation and authentication
-- [ ] Phase 05 - Social account connections
+- [x] Phase 04 - Frontend foundation and authentication
+- [x] Phase 05 - Social account connections
 - [ ] Phase 06 - Post composer and media uploads
 - [ ] Phase 07 - Scheduling and background jobs
 - [ ] Phase 08 - Publishing reliability and status updates
@@ -16,41 +16,80 @@
 - [ ] Phase 10 - Testing, security and optimization
 - [ ] Phase 11 - Deployment and documentation
 
-## Current Phase
+# PostPilot — Development Progress
 
-Phase 00 - Planning and environment setup.
+Full-stack social media management and scheduling platform.
 
-## Completed Tasks
+**Tech stack:** NestJS, Next.js, TypeScript, PostgreSQL, Prisma, Docker, and Vitest.
 
-- [x] Verified Node.js and npm
-- [x] Verified Git
-- [x] Installed and configured Docker Desktop
-- [x] Verified Docker container execution
-- [x] Selected project name
-- [x] Selected technology stack
-- [x] Initialized Git repository
-- [x] Configured npm workspaces
-- [x] Created initial project documentation
-- [x] Configure local infrastructure
-- [x] Push initial repository to GitHub
+## Phase 01 — Project Setup and Architecture
+**Status: Completed**
 
-## Architecture Decisions
+- [x] Initialize the PostPilot monorepo.
+- [x] Configure npm workspaces.
+- [x] Set up the NestJS backend.
+- [x] Set up the PostgreSQL development environment using Docker.
+- [x] Configure Prisma and database migrations.
+- [x] Establish environment variable management.
+- [x] Configure project scripts and development workflow.
 
-- Use TypeScript across the frontend and backend.
-- Use PostgreSQL and Prisma for data persistence.
-- Use npm workspaces for monorepo management.
-- Use Redis and BullMQ for background processing.
-- Use simulated social providers for the MVP.
-- Use Docker for local infrastructure.
+## Phase 02 — Authentication and User Management
+**Status: Completed**
 
-## Known Issues
+- [x] Implement user registration and login.
+- [x] Implement password hashing.
+- [x] Implement JWT access and refresh tokens.
+- [x] Add session management and token validation.
+- [x] Implement logout and session revocation.
+- [x] Protect authenticated API endpoints.
+- [x] Implement authentication testing.
 
-None currently documented.
+## Phase 03 — Workspace Management and Permissions
+**Status: Completed**
 
-## Testing
+- [x] Implement workspace creation and management.
+- [x] Add workspace membership and roles.
+- [x] Implement Owner, Editor, and Viewer permissions.
+- [x] Add workspace invitations.
+- [x] Implement workspace member management.
+- [x] Protect workspace-specific operations.
+- [x] Integrate workspace management with authentication.
 
-Authentication end-to-end tests require the
-separate postpilot_test database.
+## Phase 04 — Frontend and Onboarding
+**Status: Completed**
 
-Apply committed migrations to the test database
-before executing npm run test:e2e.
+- [x] Build the Next.js frontend.
+- [x] Create registration and login interfaces.
+- [x] Implement authenticated frontend sessions.
+- [x] Build the dashboard and application shell.
+- [x] Create the workspace management interface.
+- [x] Implement the onboarding flow.
+- [x] Connect the frontend to backend APIs.
+- [x] Implement authenticated navigation and logout.
+
+## Phase 05 — Social Account Connections
+**Status: completed**
+
+- [x] Add social account database models.
+- [x] Create OAuth attempt tracking.
+- [x] Implement encrypted OAuth token storage.
+- [x] Configure Google OAuth for YouTube.
+- [x] Implement connection and callback endpoints.
+- [x] Add social account listing and management.
+- [x] Implement token refresh and disconnection functionality.
+- [x] Integrate Social Accounts into the frontend.
+- [x] Fix frontend proxy routing.
+- [x] Reuse the existing authentication configuration.
+- [x] Successfully connect a YouTube account.
+- [x] Verify authenticated dashboard navigation.
+- [x] Pass 22 automated E2E tests.
+
+## Phase 06 — Content Creation and Scheduling
+**Status: Not started**
+
+- [ ] Define the content and scheduling requirements.
+- [ ] Design the content database models.
+- [ ] Implement draft creation and management.
+- [ ] Build the content editor.
+- [ ] Implement scheduling workflows.
+- [ ] Add automated tests.

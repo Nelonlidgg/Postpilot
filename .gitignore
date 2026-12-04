@@ -36,3 +36,5 @@ Thumbs.db
 
 # Deployment
 .vercel/
+
+.env*.local

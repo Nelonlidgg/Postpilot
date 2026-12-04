@@ -65,7 +65,7 @@ export default function DashboardLayout({
       <div className="flex min-h-dvh items-center justify-center bg-[#f7f8fa] p-6">
         <div className="panel w-full max-w-md text-center">
           <h1 className="text-xl font-semibold">
-            We couldn't load your workspace
+            We couldn&apos;t load your workspace
           </h1>
 
           <p className="mt-3 text-sm text-[#737986]">

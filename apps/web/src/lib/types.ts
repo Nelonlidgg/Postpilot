@@ -40,3 +40,32 @@ export interface AuthResponse {
   accessToken: string;
   refreshToken: string;
 }
+
+
+export type SocialProvider =
+  | 'YOUTUBE'
+  | 'INSTAGRAM'
+  | 'TIKTOK';
+
+export type SocialConnectionStatus =
+  | 'CONNECTED'
+  | 'EXPIRED'
+  | 'REVOKED'
+  | 'ERROR';
+
+export interface SocialAccount {
+  id: string;
+  workspaceId: string;
+  provider: SocialProvider;
+  providerAccountId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  status: SocialConnectionStatus;
+  tokenExpiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SocialConnectResponse {
+  authorizationUrl: string;
+}

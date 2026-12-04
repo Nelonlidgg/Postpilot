@@ -17,6 +17,7 @@ import { UsersModule } from './users/users.module.js';
 import { AuthModule } from './auth/auth.module.js';
 import { validateEnv } from './config/env.validation.js';
 import { WorkspacesModule } from './workspaces/workspaces.module.js';
+import { SocialAccountsModule } from './social-accounts/social-accounts.module.js';
 
 @Module({
   imports: [
@@ -41,6 +42,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module.js';
     UsersModule,
     AuthModule,
     WorkspacesModule,
+    SocialAccountsModule,
   ],
 
   controllers: [AppController],

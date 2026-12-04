@@ -156,10 +156,10 @@ export default function SetupPage() {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center">
         <p className="font-semibold">
-          We couldn't load your account.
+          We couldn&apos;t load your account.
         </p>
         <p className="text-sm text-[#737986]">
-          Your setup hasn't been changed.
+          Your setup hasn&apos;t been changed.
         </p>
         <button
           className="btn-primary"
@@ -291,11 +291,11 @@ export default function SetupPage() {
                   </p>
 
                   <h1 className="mt-3 text-3xl font-semibold tracking-tight">
-                    Let's get you set up.
+                    Let&apos;s get you set up.
                   </h1>
 
                   <p className="mt-4 leading-7 text-[#737986]">
-                    Hi {session.data.name || 'there'}! We'll start
+                    Hi {session.data.name || 'there'}! We&apos;ll start
                     with your first workspace, then you can invite
                     someone to collaborate.
                   </p>
@@ -385,7 +385,7 @@ export default function SetupPage() {
                     htmlFor="inviteEmail"
                     className="mt-8 mb-2 block text-sm font-semibold"
                   >
-                    Teammate's email
+                    Teammate&apos;s email
                   </label>
 
                   <input
@@ -461,7 +461,7 @@ export default function SetupPage() {
                       </p>
 
                       <p className="mt-2 text-xs leading-5 text-[#737986]">
-                        Email delivery hasn't been added yet.
+                        Email delivery hasn&apos;t been added yet.
                         Copy this token and share it privately
                         with the invited teammate.
                       </p>

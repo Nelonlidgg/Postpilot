@@ -72,7 +72,7 @@ model Workspace {
 
   members     WorkspaceMember[]
   invitations WorkspaceInvitation[]
-
+  socialAccounts SocialAccount[]
   @@map("workspaces")
 }
 
@@ -106,4 +106,54 @@ model WorkspaceInvitation {
   @@unique([workspaceId, email])
   @@index([expiresAt])
   @@map("workspace_invitations")
+}
+enum SocialProvider {
+  YOUTUBE
+  INSTAGRAM
+  TIKTOK
+}
+
+enum SocialConnectionStatus {
+  CONNECTED
+  EXPIRED
+  REVOKED
+  ERROR
+}
+
+model SocialAccount {
+  id                String @id @default(uuid()) @db.Uuid
+  workspaceId       String @db.Uuid
+  provider          SocialProvider
+  providerAccountId String
+  displayName       String
+  avatarUrl         String?
+  status            SocialConnectionStatus @default(CONNECTED)
+
+  accessTokenEnc    String   @db.Text
+  refreshTokenEnc   String?  @db.Text
+  tokenExpiresAt    DateTime?
+  scopes            String[] @default([])
+
+  connectedById     String @db.Uuid
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+ workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, provider, providerAccountId])
+  @@index([workspaceId, status])
+}
+
+model SocialOAuthAttempt {
+  id              String   @id @default(uuid()) @db.Uuid
+  stateHash       String   @unique
+  workspaceId     String   @db.Uuid
+  userId          String   @db.Uuid
+  provider        SocialProvider
+  codeVerifierEnc String?        @db.Text
+  expiresAt       DateTime
+  consumedAt      DateTime?
+  createdAt       DateTime       @default(now())
+
+  @@index([expiresAt])
 }

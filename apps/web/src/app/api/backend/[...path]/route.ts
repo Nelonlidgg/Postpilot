@@ -19,7 +19,9 @@ type Context = {
   params: Promise<{ path: string[] }>;
 };
 
+
 function allowedPath(parts: string[]) {
+  // Current user
   if (
     parts.length === 2 &&
     parts[0] === 'auth' &&
@@ -28,11 +30,65 @@ function allowedPath(parts: string[]) {
     return true;
   }
 
-  return parts[0] === 'workspaces' &&
+  // Workspace management routes
+  if (
+    parts[0] === 'workspaces' &&
     parts.length <= 4 &&
     parts.every((part) =>
       /^[a-zA-Z0-9_-]+$/.test(part),
-    );
+    )
+  ) {
+    return true;
+  }
+
+  // Social account routes
+  if (parts[0] === 'social-accounts') {
+    const validSegment = (part: string) =>
+      /^[a-zA-Z0-9_-]+$/.test(part);
+
+    // GET /social-accounts/workspaces/:workspaceId
+    if (
+      parts.length === 3 &&
+      parts[1] === 'workspaces' &&
+      validSegment(parts[2])
+    ) {
+      return true;
+    }
+
+    // POST /social-accounts/workspaces/:workspaceId/youtube/connect
+    if (
+      parts.length === 5 &&
+      parts[1] === 'workspaces' &&
+      validSegment(parts[2]) &&
+      parts[3] === 'youtube' &&
+      parts[4] === 'connect'
+    ) {
+      return true;
+    }
+
+    // DELETE /social-accounts/workspaces/:workspaceId/:accountId
+    if (
+      parts.length === 4 &&
+      parts[1] === 'workspaces' &&
+      validSegment(parts[2]) &&
+      validSegment(parts[3])
+    ) {
+      return true;
+    }
+
+    // POST /social-accounts/workspaces/:workspaceId/:accountId/refresh
+    if (
+      parts.length === 5 &&
+      parts[1] === 'workspaces' &&
+      validSegment(parts[2]) &&
+      validSegment(parts[3]) &&
+      parts[4] === 'refresh'
+    ) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 async function proxy(

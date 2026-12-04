@@ -1,7 +1,7 @@
 
 'use client';
 
-import { Suspense, useEffect, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 
 import {
@@ -18,6 +18,7 @@ import {
 
 import { WorkspacePanel } from '@/components/workspace-panel';
 import { apiRequest } from '@/lib/api-client';
+
 import type { Workspace } from '@/lib/types';
 
 function WorkspaceContent() {
@@ -35,22 +36,25 @@ function WorkspaceContent() {
   const workspaces = useQuery({
     queryKey: ['workspaces'],
     queryFn: () =>
-      apiRequest<Workspace[]>('/api/backend/workspaces'),
+      apiRequest<Workspace[]>(
+        '/api/backend/workspaces',
+      ),
     retry: false,
   });
 
-  useEffect(() => {
-    const items = workspaces.data ?? [];
+  const availableWorkspaces = workspaces.data ?? [];
 
-    if (requestedId && items.some((item) => item.id === requestedId)) {
-      setSelectedId(requestedId);
-      return;
-    }
-
-    if (!items.some((item) => item.id === selectedId)) {
-      setSelectedId(items[0]?.id ?? '');
-    }
-  }, [requestedId, workspaces.data, selectedId]);
+  const activeWorkspaceId =
+    availableWorkspaces.some(
+      (item) => item.id === selectedId,
+    )
+      ? selectedId
+      : requestedId &&
+          availableWorkspaces.some(
+            (item) => item.id === requestedId,
+          )
+        ? requestedId
+        : (availableWorkspaces[0]?.id ?? '');
 
   const createWorkspace = useMutation({
     mutationFn: () =>
@@ -63,6 +67,7 @@ function WorkspaceContent() {
           }),
         },
       ),
+
     onSuccess: async (workspace) => {
       setSelectedId(workspace.id);
       setName('');
@@ -73,8 +78,10 @@ function WorkspaceContent() {
         queryKey: ['workspaces'],
       });
     },
+
     onError: (err: Error) => {
       setError(err.message);
+      setMessage('');
     },
   });
 
@@ -89,6 +96,7 @@ function WorkspaceContent() {
           }),
         },
       ),
+
     onSuccess: async () => {
       setInviteToken('');
       setMessage('You joined the workspace.');
@@ -98,18 +106,20 @@ function WorkspaceContent() {
         queryKey: ['workspaces'],
       });
     },
+
     onError: (err: Error) => {
       setError(err.message);
+      setMessage('');
     },
   });
 
-  const selected = workspaces.data?.find(
-    (item) => item.id === selectedId,
+  const selected = availableWorkspaces.find(
+    (item) => item.id === activeWorkspaceId,
   );
 
   if (workspaces.isPending) {
     return (
-      <p className="py-20 text-center text-[#737986]">
+      <p className="py-20 text-center text-sm text-[#737986]">
         Loading your workspaces...
       </p>
     );
@@ -127,6 +137,7 @@ function WorkspaceContent() {
         </p>
 
         <button
+          type="button"
           className="btn-primary mt-5"
           onClick={() => workspaces.refetch()}
         >
@@ -153,13 +164,19 @@ function WorkspaceContent() {
       </div>
 
       {message && (
-        <p role="status" className="rounded-xl bg-green-50 p-4 text-sm text-green-800">
+        <p
+          role="status"
+          className="rounded-xl bg-green-50 p-4 text-sm text-green-800"
+        >
           {message}
         </p>
       )}
 
       {error && (
-        <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">
+        <p
+          role="alert"
+          className="rounded-xl bg-red-50 p-4 text-sm text-red-700"
+        >
           {error}
         </p>
       )}
@@ -168,14 +185,18 @@ function WorkspaceContent() {
         <aside className="space-y-5">
           <section className="panel">
             <div className="mb-5 flex items-center gap-3">
-              <UsersRound size={19} className="text-[#f47a4c]" />
+              <UsersRound
+                size={19}
+                className="text-[#f47a4c]"
+              />
+
               <h2 className="font-semibold">
                 Workspace list
               </h2>
             </div>
 
             <div className="space-y-2">
-              {workspaces.data.map((workspace) => (
+              {availableWorkspaces.map((workspace) => (
                 <button
                   key={workspace.id}
                   type="button"
@@ -185,7 +206,7 @@ function WorkspaceContent() {
                     setError('');
                   }}
                   className={`w-full rounded-xl px-4 py-3 text-left transition ${
-                    selectedId === workspace.id
+                    activeWorkspaceId === workspace.id
                       ? 'bg-[#fff0e9] ring-1 ring-[#f47a4c]/30'
                       : 'bg-[#f8f9fb] hover:bg-[#f1f2f5]'
                   }`}
@@ -201,7 +222,7 @@ function WorkspaceContent() {
               ))}
             </div>
 
-            {workspaces.data.length === 0 && (
+            {availableWorkspaces.length === 0 && (
               <p className="text-sm text-[#737986]">
                 No workspaces yet.
               </p>
@@ -210,7 +231,11 @@ function WorkspaceContent() {
 
           <section className="panel">
             <div className="mb-4 flex items-center gap-3">
-              <FolderPlus size={19} className="text-[#f47a4c]" />
+              <FolderPlus
+                size={19}
+                className="text-[#f47a4c]"
+              />
+
               <h2 className="font-semibold">
                 Create workspace
               </h2>
@@ -220,10 +245,15 @@ function WorkspaceContent() {
               className="space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
+                setError('');
+                setMessage('');
                 createWorkspace.mutate();
               }}
             >
-              <label className="block text-sm font-medium" htmlFor="newWorkspace">
+              <label
+                className="block text-sm font-medium"
+                htmlFor="newWorkspace"
+              >
                 Workspace name
               </label>
 
@@ -232,18 +262,23 @@ function WorkspaceContent() {
                 className="field"
                 placeholder="e.g. Creative Studio"
                 value={name}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) =>
+                  setName(event.target.value)
+                }
                 minLength={2}
                 maxLength={80}
                 required
               />
 
               <button
+                type="submit"
                 className="btn-primary w-full"
                 disabled={createWorkspace.isPending}
               >
                 <Plus size={16} />
-                {createWorkspace.isPending ? 'Creating...' : 'Create'}
+                {createWorkspace.isPending
+                  ? 'Creating...'
+                  : 'Create'}
               </button>
             </form>
           </section>
@@ -261,6 +296,8 @@ function WorkspaceContent() {
               className="mt-4 space-y-3"
               onSubmit={(event) => {
                 event.preventDefault();
+                setError('');
+                setMessage('');
                 joinWorkspace.mutate();
               }}
             >
@@ -269,15 +306,20 @@ function WorkspaceContent() {
                 className="field"
                 placeholder="Invitation token"
                 value={inviteToken}
-                onChange={(event) => setInviteToken(event.target.value)}
+                onChange={(event) =>
+                  setInviteToken(event.target.value)
+                }
                 required
               />
 
               <button
+                type="submit"
                 className="btn-secondary w-full"
                 disabled={joinWorkspace.isPending}
               >
-                Join workspace
+                {joinWorkspace.isPending
+                  ? 'Joining...'
+                  : 'Join workspace'}
               </button>
             </form>
           </section>
@@ -324,7 +366,13 @@ function WorkspaceContent() {
 
 export default function WorkspacesPage() {
   return (
-    <Suspense fallback={<p>Loading workspaces...</p>}>
+    <Suspense
+      fallback={
+        <p className="py-20 text-center text-sm text-[#737986]">
+          Loading workspaces...
+        </p>
+      }
+    >
       <WorkspaceContent />
     </Suspense>
   );

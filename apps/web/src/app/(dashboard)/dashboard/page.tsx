@@ -49,7 +49,7 @@ export default function DashboardPage() {
     return (
       <div className="panel">
         <h1 className="text-xl font-semibold">
-          We couldn't load your workspaces
+          We couldn&apos;t load your workspaces
         </h1>
 
         <p className="mt-2 text-sm text-red-600">
