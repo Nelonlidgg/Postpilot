@@ -17,7 +17,7 @@ model User {
   passwordHash String
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
-
+  contentPosts ContentPost[]
   sessions Session[]
   memberships WorkspaceMember[]
   @@map("users")
@@ -69,7 +69,7 @@ model Workspace {
   name      String
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
+  contentPosts ContentPost[]
   members     WorkspaceMember[]
   invitations WorkspaceInvitation[]
   socialAccounts SocialAccount[]
@@ -128,7 +128,7 @@ model SocialAccount {
   displayName       String
   avatarUrl         String?
   status            SocialConnectionStatus @default(CONNECTED)
-
+  contentPosts      ContentPost[]
   accessTokenEnc    String   @db.Text
   refreshTokenEnc   String?  @db.Text
   tokenExpiresAt    DateTime?
@@ -156,4 +156,32 @@ model SocialOAuthAttempt {
   createdAt       DateTime       @default(now())
 
   @@index([expiresAt])
+}
+
+enum ContentStatus {
+  DRAFT
+  SCHEDULED
+}
+
+model ContentPost {
+  id              String        @id @default(uuid()) @db.Uuid
+  workspaceId     String        @db.Uuid
+  authorId        String        @db.Uuid
+  socialAccountId String?       @db.Uuid
+
+  title           String
+  body            String        @db.Text
+  status          ContentStatus @default(DRAFT)
+  scheduledAt     DateTime?
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  workspace       Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  author          User          @relation(fields: [authorId], references: [id])
+  socialAccount   SocialAccount? @relation(fields: [socialAccountId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status])
+  @@index([workspaceId, scheduledAt])
+  @@map("content_posts")
 }

@@ -1,9 +1,8 @@
-
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { APP_GUARD } from '@nestjs/core';
 import { resolve } from 'node:path';
-
+import { ContentModule } from './content/content.module.js';
 import {
   ThrottlerModule,
   ThrottlerGuard,
@@ -43,6 +42,7 @@ import { SocialAccountsModule } from './social-accounts/social-accounts.module.j
     AuthModule,
     WorkspacesModule,
     SocialAccountsModule,
+    ContentModule,
   ],
 
   controllers: [AppController],

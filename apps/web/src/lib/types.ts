@@ -41,7 +41,6 @@ export interface AuthResponse {
   refreshToken: string;
 }
 
-
 export type SocialProvider =
   | 'YOUTUBE'
   | 'INSTAGRAM'
@@ -68,4 +67,28 @@ export interface SocialAccount {
 
 export interface SocialConnectResponse {
   authorizationUrl: string;
+}
+
+
+export type ContentStatus =
+  | 'DRAFT'
+  | 'SCHEDULED';
+
+export interface ContentPost {
+  id: string;
+  workspaceId: string;
+  authorId: string;
+  socialAccountId: string | null;
+  title: string;
+  body: string;
+  status: ContentStatus;
+  scheduledAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  socialAccount: {
+    id: string;
+    provider: string;
+    displayName: string;
+    status: string;
+  } | null;
 }

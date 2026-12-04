@@ -18,6 +18,7 @@ import {
   LogOut,
   Plus,
   Settings2,
+  FilePenLine,
 } from 'lucide-react';
 
 import { apiRequest } from '@/lib/api-client';
@@ -49,6 +50,11 @@ const navigation = [
     href: '/social-accounts',
     icon: Link2,
   },
+  {
+  label: 'Content Studio',
+  href: '/content',
+  icon: FilePenLine,
+},
 ];
 
 export function AppShell({
