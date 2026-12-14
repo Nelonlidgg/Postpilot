@@ -14,9 +14,11 @@ import {
 
 import {
   CalendarClock,
+  CheckCircle2,
   FilePenLine,
   Pencil,
   Plus,
+  RefreshCcw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -36,23 +38,56 @@ type ContentInput = {
 };
 
 function formatDate(value: string | null) {
-  if (!value) return 'Not scheduled';
+  if (!value) {
+    return 'Not available';
+  }
 
   return new Date(value).toLocaleString();
+}
+
+function StatusBadge({
+  status,
+}: {
+  status: ContentPost['status'];
+}) {
+  const styles = {
+    DRAFT: 'bg-slate-100 text-slate-700',
+    SCHEDULED: 'bg-orange-50 text-orange-700',
+    SIMULATED: 'bg-green-50 text-green-700',
+    FAILED: 'bg-red-50 text-red-700',
+  };
+
+  const labels = {
+    DRAFT: 'Draft',
+    SCHEDULED: 'Scheduled',
+    SIMULATED: 'Simulated',
+    FAILED: 'Failed',
+  };
+
+  return (
+    <span
+      className={`rounded-full px-3 py-1 text-xs font-semibold ${styles[status]}`}
+    >
+      {labels[status]}
+    </span>
+  );
 }
 
 export default function ContentPage() {
   const queryClient = useQueryClient();
 
-  const [chosenWorkspaceId, setChosenWorkspaceId] =
-    useState('');
+  const [
+    chosenWorkspaceId,
+    setChosenWorkspaceId,
+  ] = useState('');
 
   const [editingId, setEditingId] =
     useState<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
-  const [accountId, setAccountId] = useState('');
+  const [accountId, setAccountId] =
+    useState('');
 
   const [scheduleTimes, setScheduleTimes] =
     useState<Record<string, string>>({});
@@ -60,12 +95,19 @@ export default function ContentPage() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
+  // -------------------------------------------
+  // Load workspaces
+  // -------------------------------------------
+
   const workspaces = useQuery({
     queryKey: ['workspaces'],
+
     queryFn: () =>
       apiRequest<Workspace[]>(
         '/api/backend/workspaces',
       ),
+
+    retry: false,
   });
 
   const availableWorkspaces =
@@ -79,31 +121,56 @@ export default function ContentPage() {
       ? chosenWorkspaceId
       : (availableWorkspaces[0]?.id ?? '');
 
-  const workspace =
-    availableWorkspaces.find(
-      (item) => item.id === workspaceId,
-    );
+  const workspace = availableWorkspaces.find(
+    (item) => item.id === workspaceId,
+  );
 
   const canEdit =
     workspace?.role === 'OWNER' ||
     workspace?.role === 'EDITOR';
 
+  // -------------------------------------------
+  // Fetch posts and refresh scheduled content
+  // -------------------------------------------
+
   const posts = useQuery({
     queryKey: ['content', workspaceId],
+
     enabled: Boolean(workspaceId),
+
     queryFn: () =>
       apiRequest<ContentPost[]>(
         `/api/backend/content/workspaces/${workspaceId}/posts`,
       ),
+
+    retry: false,
+
+    refetchInterval: (query) => {
+      const items = query.state.data;
+
+      return items?.some(
+        (post) => post.status === 'SCHEDULED',
+      )
+        ? 10_000
+        : false;
+    },
   });
+
+  // -------------------------------------------
+  // Load connected social accounts
+  // -------------------------------------------
 
   const accounts = useQuery({
     queryKey: ['social-accounts', workspaceId],
+
     enabled: Boolean(workspaceId),
+
     queryFn: () =>
       apiRequest<SocialAccount[]>(
         `/api/backend/social-accounts/workspaces/${workspaceId}`,
       ),
+
+    retry: false,
   });
 
   const availableAccounts =
@@ -111,6 +178,10 @@ export default function ContentPage() {
       (account) =>
         account.status === 'CONNECTED',
     );
+
+  // -------------------------------------------
+  // Helpers
+  // -------------------------------------------
 
   async function reloadPosts() {
     await queryClient.invalidateQueries({
@@ -125,6 +196,15 @@ export default function ContentPage() {
     setAccountId('');
   }
 
+  function clearNotifications() {
+    setError('');
+    setMessage('');
+  }
+
+  // -------------------------------------------
+  // Create or update drafts
+  // -------------------------------------------
+
   const savePost = useMutation({
     mutationFn: (input: ContentInput) => {
       const path = editingId
@@ -138,21 +218,27 @@ export default function ContentPage() {
     },
 
     onSuccess: async () => {
-      setError('');
       setMessage(
         editingId
           ? 'Draft updated successfully.'
           : 'Draft saved successfully.',
       );
 
+      setError('');
       clearForm();
+
       await reloadPosts();
     },
 
     onError: (err: Error) => {
       setError(err.message);
+      setMessage('');
     },
   });
+
+  // -------------------------------------------
+  // Schedule a draft
+  // -------------------------------------------
 
   const schedulePost = useMutation({
     mutationFn: ({
@@ -173,15 +259,23 @@ export default function ContentPage() {
       ),
 
     onSuccess: async () => {
-      setMessage('Content scheduled in PostPilot.');
+      setMessage(
+        'Content scheduled successfully. PostPilot will simulate processing when it becomes due.',
+      );
+
       setError('');
       await reloadPosts();
     },
 
     onError: (err: Error) => {
       setError(err.message);
+      setMessage('');
     },
   });
+
+  // -------------------------------------------
+  // Unschedule or return failed content to draft
+  // -------------------------------------------
 
   const unschedulePost = useMutation({
     mutationFn: (postId: string) =>
@@ -193,15 +287,23 @@ export default function ContentPage() {
       ),
 
     onSuccess: async () => {
-      setMessage('Content moved back to drafts.');
+      setMessage(
+        'Content returned to drafts.',
+      );
+
       setError('');
       await reloadPosts();
     },
 
     onError: (err: Error) => {
       setError(err.message);
+      setMessage('');
     },
   });
+
+  // -------------------------------------------
+  // Delete drafts
+  // -------------------------------------------
 
   const deletePost = useMutation({
     mutationFn: (postId: string) =>
@@ -215,21 +317,26 @@ export default function ContentPage() {
     onSuccess: async () => {
       setMessage('Draft deleted.');
       setError('');
+
       await reloadPosts();
     },
 
     onError: (err: Error) => {
       setError(err.message);
+      setMessage('');
     },
   });
+
+  // -------------------------------------------
+  // Form actions
+  // -------------------------------------------
 
   function handleSave(event: FormEvent) {
     event.preventDefault();
 
     if (!canEdit) return;
 
-    setError('');
-    setMessage('');
+    clearNotifications();
 
     savePost.mutate({
       title: title.trim(),
@@ -241,13 +348,16 @@ export default function ContentPage() {
   }
 
   function startEditing(post: ContentPost) {
+    if (post.status !== 'DRAFT') return;
+
     setEditingId(post.id);
     setTitle(post.title);
     setBody(post.body);
-    setAccountId(post.socialAccountId ?? '');
+    setAccountId(
+      post.socialAccountId ?? '',
+    );
 
-    setError('');
-    setMessage('');
+    clearNotifications();
 
     window.scrollTo({
       top: 0,
@@ -259,19 +369,29 @@ export default function ContentPage() {
     const localValue = scheduleTimes[post.id];
 
     if (!localValue) {
-      setError('Select a scheduling date and time.');
+      setError(
+        'Select a scheduling date and time.',
+      );
       return;
     }
 
     const date = new Date(localValue);
 
     if (Number.isNaN(date.getTime())) {
-      setError('Invalid scheduling date.');
+      setError(
+        'Invalid scheduling date.',
+      );
       return;
     }
 
-    setError('');
-    setMessage('');
+    if (date.getTime() <= Date.now() + 60_000) {
+      setError(
+        'Choose a time at least one minute in the future.',
+      );
+      return;
+    }
+
+    clearNotifications();
 
     schedulePost.mutate({
       postId: post.id,
@@ -280,16 +400,21 @@ export default function ContentPage() {
   }
 
   function handleDelete(post: ContentPost) {
+    if (post.status !== 'DRAFT') return;
+
     const confirmed = window.confirm(
       `Delete draft "${post.title}"?`,
     );
 
     if (!confirmed) return;
 
-    setError('');
-    setMessage('');
+    clearNotifications();
     deletePost.mutate(post.id);
   }
+
+  // -------------------------------------------
+  // Initial loading and error states
+  // -------------------------------------------
 
   if (workspaces.isPending) {
     return (
@@ -301,8 +426,19 @@ export default function ContentPage() {
 
   if (workspaces.isError) {
     return (
-      <div className="panel text-red-600">
-        {workspaces.error.message}
+      <div className="panel">
+        <p className="text-sm text-red-600">
+          {workspaces.error.message}
+        </p>
+
+        <button
+          type="button"
+          className="btn-secondary mt-4"
+          onClick={() => workspaces.refetch()}
+        >
+          <RefreshCcw size={16} />
+          Retry
+        </button>
       </div>
     );
   }
@@ -315,16 +451,55 @@ export default function ContentPage() {
     );
   }
 
+  // -------------------------------------------
+  // Derived statistics
+  // -------------------------------------------
+
   const allPosts = posts.data ?? [];
+
   const drafts = allPosts.filter(
     (post) => post.status === 'DRAFT',
   );
+
   const scheduled = allPosts.filter(
     (post) => post.status === 'SCHEDULED',
   );
 
+  const simulated = allPosts.filter(
+    (post) => post.status === 'SIMULATED',
+  );
+
+  const failed = allPosts.filter(
+    (post) => post.status === 'FAILED',
+  );
+
+  const stats = [
+    {
+      label: 'Total content',
+      value: allPosts.length,
+    },
+    {
+      label: 'Drafts',
+      value: drafts.length,
+    },
+    {
+      label: 'Scheduled',
+      value: scheduled.length,
+    },
+    {
+      label: 'Simulated',
+      value: simulated.length,
+    },
+    {
+      label: 'Failed',
+      value: failed.length,
+    },
+  ];
+
   return (
     <div className="space-y-7">
+      {/* Header */}
+
       <header className="flex flex-wrap items-end justify-between gap-5">
         <div>
           <p className="text-xs font-bold tracking-[.16em] text-[#f47a4c]">
@@ -336,8 +511,8 @@ export default function ContentPage() {
           </h1>
 
           <p className="mt-3 text-sm text-[#737986]">
-            Create drafts and plan your content
-            calendar from one place.
+            Create drafts, schedule content, and
+            monitor background processing.
           </p>
         </div>
 
@@ -357,9 +532,9 @@ export default function ContentPage() {
               setChosenWorkspaceId(
                 event.target.value,
               );
+
               clearForm();
-              setMessage('');
-              setError('');
+              clearNotifications();
             }}
           >
             {availableWorkspaces.map((item) => (
@@ -373,6 +548,8 @@ export default function ContentPage() {
           </select>
         </div>
       </header>
+
+      {/* Notifications */}
 
       {error && (
         <p
@@ -392,27 +569,18 @@ export default function ContentPage() {
         </p>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        {[
-          {
-            label: 'Total content',
-            value: allPosts.length,
-          },
-          {
-            label: 'Drafts',
-            value: drafts.length,
-          },
-          {
-            label: 'Scheduled',
-            value: scheduled.length,
-          },
-        ].map((item) => (
+      {/* Statistics */}
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        {stats.map((item) => (
           <div
             key={item.label}
             className="panel"
           >
             <p className="text-3xl font-semibold text-[#202532]">
-              {posts.isPending ? '—' : item.value}
+              {posts.isPending
+                ? '—'
+                : item.value}
             </p>
 
             <p className="mt-2 text-sm text-[#737986]">
@@ -421,6 +589,8 @@ export default function ContentPage() {
           </div>
         ))}
       </div>
+
+      {/* Draft editor */}
 
       {canEdit && (
         <section className="panel">
@@ -438,8 +608,8 @@ export default function ContentPage() {
               </h2>
 
               <p className="mt-1 text-sm text-[#737986]">
-                Write content before adding it to
-                your schedule.
+                Write content and save it before
+                scheduling.
               </p>
             </div>
           </div>
@@ -509,31 +679,27 @@ export default function ContentPage() {
                 className="field w-full"
                 value={accountId}
                 onChange={(event) =>
-                  setAccountId(
-                    event.target.value,
-                  )
+                  setAccountId(event.target.value)
                 }
               >
                 <option value="">
                   Choose later
                 </option>
 
-                {availableAccounts.map(
-                  (account) => (
-                    <option
-                      key={account.id}
-                      value={account.id}
-                    >
-                      {account.displayName} (
-                      {account.provider})
-                    </option>
-                  ),
-                )}
+                {availableAccounts.map((account) => (
+                  <option
+                    key={account.id}
+                    value={account.id}
+                  >
+                    {account.displayName} (
+                    {account.provider})
+                  </option>
+                ))}
               </select>
 
               <p className="mt-2 text-xs text-[#8b929f]">
-                A connected account is required
-                before scheduling.
+                A connected social account is
+                required before scheduling.
               </p>
             </div>
 
@@ -544,6 +710,7 @@ export default function ContentPage() {
                 disabled={savePost.isPending}
               >
                 <Plus size={16} />
+
                 {savePost.isPending
                   ? 'Saving...'
                   : editingId
@@ -566,22 +733,39 @@ export default function ContentPage() {
         </section>
       )}
 
+      {/* Content list */}
+
       <section className="panel">
-        <div className="mb-6 flex items-center gap-3">
-          <CalendarClock
-            size={22}
-            className="text-[#f47a4c]"
-          />
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <CalendarClock
+              size={22}
+              className="text-[#f47a4c]"
+            />
 
-          <div>
-            <h2 className="text-xl font-semibold">
-              Your content
-            </h2>
+            <div>
+              <h2 className="text-xl font-semibold">
+                Your content
+              </h2>
 
-            <p className="mt-1 text-sm text-[#737986]">
-              Review drafts and scheduled posts.
-            </p>
+              <p className="mt-1 text-sm text-[#737986]">
+                Review drafts and monitor
+                scheduled content.
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => posts.refetch()}
+            disabled={posts.isFetching}
+          >
+            <RefreshCcw size={15} />
+            {posts.isFetching
+              ? 'Refreshing...'
+              : 'Refresh list'}
+          </button>
         </div>
 
         {posts.isPending && (
@@ -591,7 +775,10 @@ export default function ContentPage() {
         )}
 
         {posts.isError && (
-          <p className="py-5 text-sm text-red-600">
+          <p
+            role="alert"
+            className="py-5 text-sm text-red-600"
+          >
             {posts.error.message}
           </p>
         )}
@@ -633,15 +820,9 @@ export default function ContentPage() {
                   </p>
                 </div>
 
-                <span className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                  post.status === 'SCHEDULED'
-                    ? 'bg-orange-50 text-orange-700'
-                    : 'bg-[#f0f1f4] text-[#596171]'
-                }`}>
-                  {post.status === 'SCHEDULED'
-                    ? 'Scheduled'
-                    : 'Draft'}
-                </span>
+                <StatusBadge
+                  status={post.status}
+                />
               </div>
 
               <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-6 text-[#4f5664]">
@@ -649,12 +830,60 @@ export default function ContentPage() {
               </p>
 
               <p className="mt-4 text-xs text-[#737986]">
-                {formatDate(post.scheduledAt)}
+                {post.scheduledAt
+                  ? `Scheduled for: ${formatDate(
+                      post.scheduledAt,
+                    )}`
+                  : 'Not scheduled'}
               </p>
+
+              {/* Mock publishing success */}
+
+              {post.status === 'SIMULATED' && (
+                <div className="mt-3 rounded-xl border border-green-100 bg-green-50 p-3 text-sm text-green-800">
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 size={17} />
+
+                    <p className="font-semibold">
+                      Mock publishing completed
+                    </p>
+                  </div>
+
+                  <p className="mt-2">
+                    Processed:{' '}
+                    {formatDate(post.processedAt)}
+                  </p>
+
+                  <p className="mt-1 text-xs">
+                    This content was not uploaded
+                    to YouTube.
+                  </p>
+                </div>
+              )}
+
+              {/* Processing failure */}
+
+              {post.status === 'FAILED' && (
+                <div
+                  role="alert"
+                  className="mt-3 rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-700"
+                >
+                  <p className="font-semibold">
+                    Processing failed
+                  </p>
+
+                  <p className="mt-2">
+                    {post.lastPublishError ??
+                      'An unknown processing error occurred.'}
+                  </p>
+                </div>
+              )}
+
+              {/* Actions */}
 
               {canEdit && (
                 <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-[#ececf0] pt-4">
-                  {post.status === 'DRAFT' ? (
+                  {post.status === 'DRAFT' && (
                     <>
                       <button
                         type="button"
@@ -714,7 +943,10 @@ export default function ContentPage() {
                         Delete
                       </button>
                     </>
-                  ) : (
+                  )}
+
+                  {(post.status === 'SCHEDULED' ||
+                    post.status === 'FAILED') && (
                     <button
                       type="button"
                       className="btn-secondary"
@@ -722,17 +954,21 @@ export default function ContentPage() {
                         unschedulePost.isPending
                       }
                       onClick={() => {
-                        setError('');
-                        setMessage('');
+                        clearNotifications();
                         unschedulePost.mutate(
                           post.id,
                         );
                       }}
                     >
                       <X size={15} />
-                      Unschedule
+
+                      {post.status === 'FAILED'
+                        ? 'Return to draft'
+                        : 'Unschedule'}
                     </button>
                   )}
+
+                  {/* Simulated posts are read-only */}
                 </div>
               )}
             </article>
@@ -740,10 +976,13 @@ export default function ContentPage() {
         </div>
       </section>
 
+      {/* Publishing disclaimer */}
+
       <p className="text-xs leading-6 text-[#8b929f]">
-        Scheduled content is stored in PostPilot.
-        Automatic publication to YouTube is not
-        enabled yet.
+        PostPilot processes scheduled content
+        using a Redis-backed background worker.
+        Processing is simulated and no content
+        is uploaded to YouTube yet.
       </p>
     </div>
   );

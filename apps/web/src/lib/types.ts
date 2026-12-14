@@ -1,5 +1,8 @@
 
-export type WorkspaceRole = 'OWNER' | 'EDITOR' | 'VIEWER';
+export type WorkspaceRole =
+  | 'OWNER'
+  | 'EDITOR'
+  | 'VIEWER';
 
 export interface User {
   id: string;
@@ -41,6 +44,10 @@ export interface AuthResponse {
   refreshToken: string;
 }
 
+// ---------------------------------------------
+// Phase 05 — Social account connections
+// ---------------------------------------------
+
 export type SocialProvider =
   | 'YOUTUBE'
   | 'INSTAGRAM'
@@ -61,6 +68,8 @@ export interface SocialAccount {
   avatarUrl: string | null;
   status: SocialConnectionStatus;
   tokenExpiresAt: string | null;
+  scopes: string[];
+  connectedById: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -69,26 +78,37 @@ export interface SocialConnectResponse {
   authorizationUrl: string;
 }
 
+// ---------------------------------------------
+// Phase 06–07 — Content and background processing
+// ---------------------------------------------
 
 export type ContentStatus =
   | 'DRAFT'
-  | 'SCHEDULED';
+  | 'SCHEDULED'
+  | 'SIMULATED'
+  | 'FAILED';
 
 export interface ContentPost {
   id: string;
   workspaceId: string;
   authorId: string;
   socialAccountId: string | null;
+
   title: string;
   body: string;
   status: ContentStatus;
+
   scheduledAt: string | null;
+  processedAt: string | null;
+  lastPublishError: string | null;
+
   createdAt: string;
   updatedAt: string;
+
   socialAccount: {
     id: string;
-    provider: string;
+    provider: SocialProvider;
     displayName: string;
-    status: string;
+    status: SocialConnectionStatus;
   } | null;
 }
