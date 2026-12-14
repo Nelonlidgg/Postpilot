@@ -93,3 +93,19 @@ Full-stack social media management and scheduling platform.
 - [x] Build the content editor.
 - [x] Implement scheduling workflows.
 - [x] Add automated tests.
+
+## Phase 07 — Background Publishing and Job Processing
+
+**Status: Completed**
+
+- [x] Integrate Redis and BullMQ into the NestJS backend.
+- [x] Implement a recurring job scheduler to scan for due content.
+- [x] Process scheduled posts using background workers.
+- [x] Implement simulated publishing without external YouTube uploads.
+- [x] Persist processing statuses and timestamps in PostgreSQL.
+- [x] Support DRAFT, SCHEDULED, SIMULATED, and FAILED statuses.
+- [x] Display publishing results and failures in Content Studio.
+- [x] Implement automatic status refreshing.
+- [x] Support failed-post recovery to draft.
+- [x] Add automated worker tests and complete validation checks.
+

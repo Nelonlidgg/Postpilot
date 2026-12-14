@@ -173,9 +173,11 @@ model ContentPost {
 
   title           String
   body            String        @db.Text
-  status          ContentStatus @default(DRAFT)
-  scheduledAt     DateTime?
-
+  status           ContentStatus @default(DRAFT)
+  scheduledAt      DateTime?
+  processedAt      DateTime?
+  lastPublishError String?       @db.Text
+  
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 

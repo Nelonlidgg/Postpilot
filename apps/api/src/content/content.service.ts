@@ -306,38 +306,42 @@ export class ContentService {
     });
   }
 
-  async unschedule(
-    workspaceId: string,
-    postId: string,
-    userId: string,
+  
+async unschedule(
+  workspaceId: string,
+  postId: string,
+  userId: string,
+) {
+  await this.requireMember(
+    workspaceId,
+    userId,
+    true,
+  );
+
+  const post = await this.findPost(
+    workspaceId,
+    postId,
+  );
+
+  if (
+    post.status !== ContentStatus.SCHEDULED &&
+    post.status !== ContentStatus.FAILED
   ) {
-    await this.requireMember(
-      workspaceId,
-      userId,
-      true,
+    throw new BadRequestException(
+      'Only scheduled or failed content can return to drafts',
     );
-
-    const post = await this.findPost(
-      workspaceId,
-      postId,
-    );
-
-    if (
-      post.status !== ContentStatus.SCHEDULED
-    ) {
-      throw new BadRequestException(
-        'Content is not scheduled',
-      );
-    }
-
-    return this.prisma.contentPost.update({
-      where: { id: postId },
-      data: {
-        status: ContentStatus.DRAFT,
-        scheduledAt: null,
-      },
-    });
   }
+
+  return this.prisma.contentPost.update({
+    where: { id: postId },
+    data: {
+      status: ContentStatus.DRAFT,
+      scheduledAt: null,
+      processedAt: null,
+      lastPublishError: null,
+    },
+  });
+}
 
   async remove(
     workspaceId: string,
