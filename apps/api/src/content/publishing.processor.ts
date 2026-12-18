@@ -21,6 +21,12 @@ import {
   SCAN_JOB,
 } from './publishing-scheduler.service.js';
 
+import {
+  PUBLISH_POST_JOB,
+  PublishingDispatchService,
+  type PublishPostJobData,
+} from './publishing-dispatch.service.js';
+
 @Processor(CONTENT_QUEUE, {
   concurrency: 1,
 })
@@ -31,109 +37,156 @@ export class PublishingProcessor extends WorkerHost {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly dispatcher: PublishingDispatchService,
   ) {
     super();
   }
 
   async process(job: Job): Promise<void> {
-    if (job.name !== SCAN_JOB) {
+    if (job.name === SCAN_JOB) {
+      await this.dispatcher.dispatchDuePosts();
+      return;
+    }
+
+    if (job.name === PUBLISH_POST_JOB) {
+      await this.processPost(
+        job.data as PublishPostJobData,
+      );
+      return;
+    }
+
+    throw new Error(
+      `Unknown publishing job: ${job.name}`,
+    );
+  }
+
+  private async processPost(
+    data: PublishPostJobData,
+  ): Promise<void> {
+    const scheduledAt = new Date(
+      data.scheduledAt,
+    );
+
+    if (
+      !data.postId ||
+      Number.isNaN(scheduledAt.getTime())
+    ) {
       throw new Error(
-        `Unknown publishing job: ${job.name}`,
+        'Invalid publishing job data',
       );
     }
 
-    const duePosts =
-      await this.prisma.contentPost.findMany({
+    const post =
+      await this.prisma.contentPost.findUnique({
         where: {
-          status: ContentStatus.SCHEDULED,
-          scheduledAt: {
-            lte: new Date(),
-          },
+          id: data.postId,
         },
         select: {
           id: true,
-          title: true,
+          status: true,
           scheduledAt: true,
           socialAccountId: true,
           socialAccount: {
             select: {
               status: true,
-              provider: true,
             },
           },
         },
-        orderBy: {
-          scheduledAt: 'asc',
-        },
-        take: 100,
       });
 
-    for (const post of duePosts) {
-      const now = new Date();
+    // A deleted, cancelled, already processed,
+    // or rescheduled post must not be processed.
+    if (
+      !post ||
+      post.status !== ContentStatus.SCHEDULED ||
+      !post.scheduledAt ||
+      post.scheduledAt.getTime() !==
+        scheduledAt.getTime()
+    ) {
+      return;
+    }
 
-      if (
-        !post.socialAccountId ||
-        post.socialAccount?.status !==
-          SocialConnectionStatus.CONNECTED
-      ) {
-        const result =
-          await this.prisma.contentPost.updateMany({
-            where: {
-              id: post.id,
-              status: ContentStatus.SCHEDULED,
-              scheduledAt: {
-                lte: now,
-              },
-            },
-            data: {
-              status: ContentStatus.FAILED,
-              lastPublishError:
-                'The connected social account is unavailable.',
-            },
-          });
+    const now = new Date();
 
-        if (result.count > 0) {
-          this.logger.warn(
-            `Content ${post.id} could not be processed: channel unavailable`,
-          );
-        }
+    if (post.scheduledAt > now) {
+      return;
+    }
 
-        continue;
-      }
-
-      /*
-       * MOCK PUBLISHING
-       *
-       * No request is sent to YouTube.
-       * No video is uploaded.
-       * No OAuth token is read.
-       *
-       * This records a successful local simulation.
-       */
-
-      const result =
-        await this.prisma.contentPost.updateMany({
-          where: {
-            id: post.id,
-            status: ContentStatus.SCHEDULED,
-            scheduledAt: {
-              lte: now,
-            },
-            socialAccountId:
-              post.socialAccountId,
+    // Atomically claim the exact scheduled version.
+    // Only one worker can successfully claim it.
+    const claim =
+      await this.prisma.contentPost.updateMany({
+        where: {
+          id: post.id,
+          status: ContentStatus.SCHEDULED,
+          scheduledAt: post.scheduledAt,
+        },
+        data: {
+          status: ContentStatus.PROCESSING,
+          processingStartedAt: now,
+          lastAttemptAt: now,
+          attemptCount: {
+            increment: 1,
           },
-          data: {
-            status: ContentStatus.SIMULATED,
-            processedAt: now,
-            lastPublishError: null,
-          },
-        });
+          lastPublishError: null,
+          nextRetryAt: null,
+        },
+      });
 
-      if (result.count > 0) {
-        this.logger.log(
-          `Mock publication completed for content ${post.id}`,
-        );
-      }
+    if (claim.count === 0) {
+      return;
+    }
+
+    // A missing or disconnected channel is a
+    // permanent failure for this attempt.
+    if (
+      !post.socialAccountId ||
+      post.socialAccount?.status !==
+        SocialConnectionStatus.CONNECTED
+    ) {
+      await this.prisma.contentPost.updateMany({
+        where: {
+          id: post.id,
+          status: ContentStatus.PROCESSING,
+          scheduledAt: post.scheduledAt,
+        },
+        data: {
+          status: ContentStatus.FAILED,
+          processingStartedAt: null,
+          lastPublishError:
+            'The connected social account is unavailable.',
+        },
+      });
+
+      this.logger.warn(
+        `Content ${post.id} failed: channel unavailable`,
+      );
+
+      return;
+    }
+
+    // MOCK PUBLISHING ONLY.
+    // No video upload or OAuth token usage.
+    const result =
+      await this.prisma.contentPost.updateMany({
+        where: {
+          id: post.id,
+          status: ContentStatus.PROCESSING,
+          scheduledAt: post.scheduledAt,
+        },
+        data: {
+          status: ContentStatus.SIMULATED,
+          processedAt: new Date(),
+          processingStartedAt: null,
+          nextRetryAt: null,
+          lastPublishError: null,
+        },
+      });
+
+    if (result.count > 0) {
+      this.logger.log(
+        `Mock publication completed for content ${post.id}`,
+      );
     }
   }
 
@@ -143,7 +196,7 @@ export class PublishingProcessor extends WorkerHost {
     error: Error,
   ) {
     this.logger.error(
-      `Publishing scan ${job?.id ?? 'unknown'} failed: ${error.message}`,
+      `Publishing job ${job?.id ?? 'unknown'} failed: ${error.message}`,
     );
   }
 }

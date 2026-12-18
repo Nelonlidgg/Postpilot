@@ -15,7 +15,13 @@ import {
   PublishingSchedulerService,
 } from './publishing-scheduler.service.js';
 
-import { PublishingProcessor } from './publishing.processor.js';
+import {
+  PublishingDispatchService,
+} from './publishing-dispatch.service.js';
+
+import {
+  PublishingProcessor,
+} from './publishing.processor.js';
 
 @Module({
   imports: [
@@ -38,12 +44,7 @@ import { PublishingProcessor } from './publishing.processor.js';
         const redis = new Redis({
           host,
           port,
-
-          // Required when sharing a Redis client
-          // with BullMQ workers.
           maxRetriesPerRequest: null,
-
-          // Back off between connection retries.
           retryStrategy: (attempt: number) =>
             Math.min(attempt * 500, 5000),
         });
@@ -66,6 +67,7 @@ import { PublishingProcessor } from './publishing.processor.js';
   providers: [
     ContentService,
     PublishingSchedulerService,
+    PublishingDispatchService,
     PublishingProcessor,
   ],
 })

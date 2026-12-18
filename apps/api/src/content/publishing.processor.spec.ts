@@ -16,36 +16,56 @@ import {
 
 import { PrismaService } from '../prisma/prisma.service.js';
 
-import { PublishingProcessor } from './publishing.processor.js';
+import {
+  PublishingDispatchService,
+  PUBLISH_POST_JOB,
+} from './publishing-dispatch.service.js';
+
+import {
+  PublishingProcessor,
+} from './publishing.processor.js';
 
 import {
   SCAN_JOB,
 } from './publishing-scheduler.service.js';
 
-describe('PublishingProcessor', () => {
+describe('PublishingProcessor — Phase 08', () => {
   const postId =
     '11111111-1111-4111-8111-111111111111';
 
   const accountId =
     '22222222-2222-4222-8222-222222222222';
 
-  // Mock Prisma: no real database connection.
+  const scheduledAt =
+    new Date('2025-01-01T10:00:00.000Z');
+
   const prisma = {
     contentPost: {
-      findMany: vi.fn(),
+      findUnique: vi.fn(),
       updateMany: vi.fn(),
     },
   };
 
+  const dispatcher = {
+    dispatchDuePosts: vi.fn(),
+  };
+
   const processor = new PublishingProcessor(
     prisma as unknown as PrismaService,
+    dispatcher as unknown as PublishingDispatchService,
   );
 
-  // Mock BullMQ job: no Redis required.
   const scanJob = {
-    id: 'test-scan-job',
     name: SCAN_JOB,
     data: {},
+  } as Job;
+
+  const publishJob = {
+    name: PUBLISH_POST_JOB,
+    data: {
+      postId,
+      scheduledAt: scheduledAt.toISOString(),
+    },
   } as Job;
 
   function makePost(
@@ -53,15 +73,11 @@ describe('PublishingProcessor', () => {
   ) {
     return {
       id: postId,
-      title: 'Phase 07 test content',
-      scheduledAt: new Date(
-        Date.now() - 60_000,
-      ),
+      status: ContentStatus.SCHEDULED,
+      scheduledAt,
       socialAccountId: accountId,
       socialAccount: {
-        provider: 'YOUTUBE',
-        status:
-          SocialConnectionStatus.CONNECTED,
+        status: SocialConnectionStatus.CONNECTED,
       },
       ...overrides,
     };
@@ -70,227 +86,165 @@ describe('PublishingProcessor', () => {
   beforeEach(() => {
     vi.resetAllMocks();
 
-    prisma.contentPost.findMany
-      .mockResolvedValue([]);
+    prisma.contentPost.findUnique
+      .mockResolvedValue(makePost());
 
     prisma.contentPost.updateMany
-      .mockResolvedValue({
-        count: 1,
-      });
+      .mockResolvedValue({ count: 1 });
+
+    dispatcher.dispatchDuePosts
+      .mockResolvedValue(1);
   });
 
-  // -------------------------------------------
-  // TEST 1: Successful mock publishing
-  // -------------------------------------------
+  it('delegates scan jobs to the dispatcher', async () => {
+    await processor.process(scanJob);
 
-  it(
-    'simulates a due post with a connected account',
-    async () => {
-      prisma.contentPost.findMany
-        .mockResolvedValue([
-          makePost(),
-        ]);
+    expect(
+      dispatcher.dispatchDuePosts,
+    ).toHaveBeenCalledOnce();
 
-      await processor.process(scanJob);
+    expect(
+      prisma.contentPost.findUnique,
+    ).not.toHaveBeenCalled();
+  });
 
-      expect(
-        prisma.contentPost.updateMany,
-      ).toHaveBeenCalledTimes(1);
+  it('claims and simulates a due post', async () => {
+    await processor.process(publishJob);
 
-      expect(
-        prisma.contentPost.updateMany,
-      ).toHaveBeenCalledWith({
-        where: {
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenCalledTimes(2);
+
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        where: expect.objectContaining({
           id: postId,
           status: ContentStatus.SCHEDULED,
-          scheduledAt: {
-            lte: expect.any(Date),
+        }),
+        data: expect.objectContaining({
+          status: ContentStatus.PROCESSING,
+          attemptCount: {
+            increment: 1,
           },
-          socialAccountId: accountId,
-        },
-        data: {
+        }),
+      }),
+    );
+
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({
           status: ContentStatus.SIMULATED,
           processedAt: expect.any(Date),
-          lastPublishError: null,
-        },
-      });
-    },
-  );
+        }),
+      }),
+    );
+  });
 
-  // -------------------------------------------
-  // TEST 2: Future posts are excluded
-  // -------------------------------------------
-
-  it(
-    'queries only posts whose scheduled time is due',
-    async () => {
-      await processor.process(scanJob);
-
-      expect(
-        prisma.contentPost.findMany,
-      ).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            status:
-              ContentStatus.SCHEDULED,
-            scheduledAt: {
-              lte: expect.any(Date),
-            },
+  it('marks a disconnected account as failed', async () => {
+    prisma.contentPost.findUnique
+      .mockResolvedValue(
+        makePost({
+          socialAccount: {
+            status: SocialConnectionStatus.EXPIRED,
           },
         }),
       );
 
-      expect(
-        prisma.contentPost.updateMany,
-      ).not.toHaveBeenCalled();
-    },
-  );
+    await processor.process(publishJob);
 
-  // -------------------------------------------
-  // TEST 3: Disconnected account
-  // -------------------------------------------
-
-  it(
-    'marks due content as FAILED when the account is unavailable',
-    async () => {
-      prisma.contentPost.findMany
-        .mockResolvedValue([
-          makePost({
-            socialAccount: {
-              provider: 'YOUTUBE',
-              status:
-                SocialConnectionStatus.EXPIRED,
-            },
-          }),
-        ]);
-
-      await processor.process(scanJob);
-
-      expect(
-        prisma.contentPost.updateMany,
-      ).toHaveBeenCalledWith({
-        where: {
-          id: postId,
-          status: ContentStatus.SCHEDULED,
-          scheduledAt: {
-            lte: expect.any(Date),
-          },
-        },
-        data: {
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({
           status: ContentStatus.FAILED,
-          lastPublishError:
-            'The connected social account is unavailable.',
-        },
-      });
-    },
-  );
-
-  // -------------------------------------------
-  // TEST 4: Missing social account
-  // -------------------------------------------
-
-  it(
-    'marks due content as FAILED when no account is assigned',
-    async () => {
-      prisma.contentPost.findMany
-        .mockResolvedValue([
-          makePost({
-            socialAccountId: null,
-            socialAccount: null,
-          }),
-        ]);
-
-      await processor.process(scanJob);
-
-      expect(
-        prisma.contentPost.updateMany,
-      ).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            status: ContentStatus.FAILED,
-          }),
         }),
-      );
-    },
-  );
+      }),
+    );
+  });
 
-  // -------------------------------------------
-  // TEST 5: Already processed posts
-  // -------------------------------------------
+  it('skips deleted posts', async () => {
+    prisma.contentPost.findUnique
+      .mockResolvedValue(null);
 
-  it(
-    'does not query SIMULATED posts for reprocessing',
-    async () => {
-      await processor.process(scanJob);
+    await processor.process(publishJob);
 
-      expect(
-        prisma.contentPost.findMany,
-      ).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            status:
-              ContentStatus.SCHEDULED,
-          }),
+    expect(
+      prisma.contentPost.updateMany,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('skips rescheduled posts', async () => {
+    prisma.contentPost.findUnique
+      .mockResolvedValue(
+        makePost({
+          scheduledAt:
+            new Date('2025-01-02T10:00:00.000Z'),
         }),
       );
 
-      expect(
-        prisma.contentPost.updateMany,
-      ).not.toHaveBeenCalled();
-    },
-  );
+    await processor.process(publishJob);
 
-  // -------------------------------------------
-  // TEST 6: Unknown jobs
-  // -------------------------------------------
+    expect(
+      prisma.contentPost.updateMany,
+    ).not.toHaveBeenCalled();
+  });
 
-  it(
-    'rejects unknown queue jobs',
-    async () => {
-      const unknownJob = {
-        id: 'unknown-job',
-        name: 'unknown-job-type',
+  it('skips already simulated posts', async () => {
+    prisma.contentPost.findUnique
+      .mockResolvedValue(
+        makePost({
+          status: ContentStatus.SIMULATED,
+        }),
+      );
+
+    await processor.process(publishJob);
+
+    expect(
+      prisma.contentPost.updateMany,
+    ).not.toHaveBeenCalled();
+  });
+
+  it('does not publish when the claim loses a race', async () => {
+    prisma.contentPost.updateMany
+      .mockResolvedValueOnce({ count: 0 });
+
+    await processor.process(publishJob);
+
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects unknown jobs', async () => {
+    await expect(
+      processor.process({
+        name: 'unsupported-job',
         data: {},
-      } as Job;
+      } as Job),
+    ).rejects.toThrow(
+      'Unknown publishing job',
+    );
+  });
 
-      await expect(
-        processor.process(unknownJob),
-      ).rejects.toThrow(
-        'Unknown publishing job: unknown-job-type',
-      );
-
-      expect(
-        prisma.contentPost.findMany,
-      ).not.toHaveBeenCalled();
-    },
-  );
-
-  // -------------------------------------------
-  // TEST 7: Conditional update safety
-  // -------------------------------------------
-
-  it(
-    'handles a post that was changed before processing',
-    async () => {
-      prisma.contentPost.findMany
-        .mockResolvedValue([
-          makePost(),
-        ]);
-
-      // Zero rows updated: another operation
-      // may have already changed the post.
-      prisma.contentPost.updateMany
-        .mockResolvedValue({
-          count: 0,
-        });
-
-      await expect(
-        processor.process(scanJob),
-      ).resolves.toBeUndefined();
-
-      expect(
-        prisma.contentPost.updateMany,
-      ).toHaveBeenCalledTimes(1);
-    },
-  );
+  it('rejects invalid publishing timestamps', async () => {
+    await expect(
+      processor.process({
+        name: PUBLISH_POST_JOB,
+        data: {
+          postId,
+          scheduledAt: 'not-a-date',
+        },
+      } as Job),
+    ).rejects.toThrow(
+      'Invalid publishing job data',
+    );
+  });
 });
