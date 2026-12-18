@@ -1,4 +1,3 @@
-
 import {
   BadRequestException,
   ForbiddenException,
@@ -133,11 +132,36 @@ export class ContentService {
       userId,
     );
 
+    // Return only fields needed by Content Studio.
+    // Internal ownership tokens and leases are
+    // intentionally excluded.
     return this.prisma.contentPost.findMany({
       where: {
         workspaceId,
       },
-      include: {
+
+      select: {
+        id: true,
+        workspaceId: true,
+        authorId: true,
+        socialAccountId: true,
+
+        title: true,
+        body: true,
+        status: true,
+
+        scheduledAt: true,
+        processedAt: true,
+        lastPublishError: true,
+
+        attemptCount: true,
+        processingStartedAt: true,
+        lastAttemptAt: true,
+        nextRetryAt: true,
+
+        createdAt: true,
+        updatedAt: true,
+
         socialAccount: {
           select: {
             id: true,
@@ -147,6 +171,7 @@ export class ContentService {
           },
         },
       },
+
       orderBy: {
         createdAt: 'desc',
       },
@@ -253,6 +278,7 @@ export class ContentService {
       where: {
         id: postId,
       },
+
       data: {
         ...(title !== undefined
           ? { title }
@@ -312,7 +338,7 @@ export class ContentService {
       post.socialAccountId,
     );
 
-    // Require an explicit timezone.
+    // Scheduling requires a timezone.
     if (
       !/(Z|[+-]\d{2}:\d{2})$/i.test(
         scheduledAt,
@@ -334,12 +360,12 @@ export class ContentService {
       );
     }
 
-    // Reset reliability tracking whenever
-    // a draft begins a new scheduling cycle.
+    // Reset reliability metadata for a new cycle.
     return this.prisma.contentPost.update({
       where: {
         id: postId,
       },
+
       data: {
         status: ContentStatus.SCHEDULED,
         scheduledAt: date,
@@ -386,13 +412,11 @@ export class ContentService {
       );
     }
 
-    // Reset the previous processing cycle.
-    // This allows a previously failed post
-    // to receive a fresh attempt budget.
     return this.prisma.contentPost.update({
       where: {
         id: postId,
       },
+
       data: {
         status: ContentStatus.DRAFT,
         scheduledAt: null,
@@ -411,7 +435,7 @@ export class ContentService {
   }
 
   // -------------------------------------------
-  // DELETE CONTENT
+  // DELETE CONTENT SAFELY
   // -------------------------------------------
 
   async remove(
@@ -430,19 +454,38 @@ export class ContentService {
       postId,
     );
 
+    // Do not delete scheduled, processing,
+    // or already simulated content.
     if (
-      post.status === ContentStatus.SCHEDULED
+      post.status !== ContentStatus.DRAFT &&
+      post.status !== ContentStatus.FAILED
     ) {
       throw new BadRequestException(
-        'Unschedule this content before deleting',
+        'Only draft or failed content can be deleted',
       );
     }
 
-    await this.prisma.contentPost.delete({
-      where: {
-        id: postId,
-      },
-    });
+    // Conditional deletion protects against
+    // a concurrent status change.
+    const result =
+      await this.prisma.contentPost.deleteMany({
+        where: {
+          id: postId,
+          workspaceId,
+          status: {
+            in: [
+              ContentStatus.DRAFT,
+              ContentStatus.FAILED,
+            ],
+          },
+        },
+      });
+
+    if (result.count === 0) {
+      throw new BadRequestException(
+        'Content status changed. Refresh and try again.',
+      );
+    }
 
     return {
       message: 'Content deleted',

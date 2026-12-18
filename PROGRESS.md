@@ -9,9 +9,9 @@
 - [x] Phase 03 - Workspace management and RBAC
 - [x] Phase 04 - Frontend foundation and authentication
 - [x] Phase 05 - Social account connections
-- [ ] Phase 06 - Post composer and media uploads
-- [ ] Phase 07 - Scheduling and background jobs
-- [ ] Phase 08 - Publishing reliability and status updates
+- [x] Phase 06 - Post composer and media uploads
+- [x] Phase 07 - Scheduling and background jobs
+- [x] Phase 08 - Publishing reliability and status updates
 - [ ] Phase 09 - Calendar and dashboard
 - [ ] Phase 10 - Testing, security and optimization
 - [ ] Phase 11 - Deployment and documentation
@@ -108,4 +108,22 @@ Full-stack social media management and scheduling platform.
 - [x] Implement automatic status refreshing.
 - [x] Support failed-post recovery to draft.
 - [x] Add automated worker tests and complete validation checks.
+
+
+## Phase 08 — Publishing Reliability and Status Management
+
+**Status: Completed — December 2026**
+
+- [x] Implement individual publishing jobs using BullMQ and Redis.
+- [x] Add automatic retries with exponential backoff.
+- [x] Track publishing attempts, errors, and retry timestamps in PostgreSQL.
+- [x] Introduce PROCESSING status and publishing lifecycle tracking.
+- [x] Implement UUID-based processing ownership and expiring leases.
+- [x] Add crash recovery and stale-job detection.
+- [x] Prevent duplicate processing through conditional database updates.
+- [x] Enforce maximum publishing attempts and handle permanent failures.
+- [x] Display publishing statuses, retry information, and errors in Content Studio.
+- [x] Implement automatic frontend status refreshing.
+- [x] Strengthen API data exposure, workspace permissions, and content deletion safeguards.
+- [x] Pass backend unit tests, API builds, frontend linting, and production builds.
 

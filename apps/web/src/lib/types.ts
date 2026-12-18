@@ -109,7 +109,7 @@ export interface ContentPost {
   processingStartedAt: string | null;
   lastAttemptAt: string | null;
   nextRetryAt: string | null;
-  processingLeaseUntil: string | null;
+
 
   createdAt: string;
   updatedAt: string;
