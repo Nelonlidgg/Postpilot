@@ -12,13 +12,13 @@ import {
   CalendarDays,
   ChevronRight,
   CircleHelp,
+  FilePenLine,
   FolderKanban,
   LayoutDashboard,
   Link2,
   LogOut,
   Plus,
   Settings2,
-  FilePenLine,
 } from 'lucide-react';
 
 import { apiRequest } from '@/lib/api-client';
@@ -51,10 +51,15 @@ const navigation = [
     icon: Link2,
   },
   {
-  label: 'Content Studio',
-  href: '/content',
-  icon: FilePenLine,
-},
+    label: 'Content Studio',
+    href: '/content',
+    icon: FilePenLine,
+  },
+  {
+    label: 'Calendar',
+    href: '/calendar',
+    icon: CalendarDays,
+  },
 ];
 
 export function AppShell({
@@ -78,7 +83,13 @@ export function AppShell({
 
   return (
     <div className="min-h-dvh bg-[#f7f8fa] lg:flex">
+
+      {/* SIDEBAR */}
+
       <aside className="flex w-full shrink-0 flex-col bg-[#151b2b] text-white lg:min-h-dvh lg:w-[238px]">
+
+        {/* BRAND */}
+
         <div className="border-b border-white/10 px-6 py-6">
           <Link
             href="/dashboard"
@@ -95,6 +106,8 @@ export function AppShell({
           </p>
         </div>
 
+        {/* NAVIGATION */}
+
         <div className="px-3 py-6">
           <p className="mb-3 px-3 text-[10px] font-semibold tracking-[.15em] text-white/40">
             WORKSPACE
@@ -103,14 +116,17 @@ export function AppShell({
           <nav className="space-y-1">
             {navigation.map(
               ({ label, href, icon: Icon }) => {
-                const active = pathname === href;
+                const active =
+                  pathname === href;
 
                 return (
                   <Link
                     key={href}
                     href={href}
                     aria-current={
-                      active ? 'page' : undefined
+                      active
+                        ? 'page'
+                        : undefined
                     }
                     className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm transition ${
                       active
@@ -134,17 +150,14 @@ export function AppShell({
             )}
           </nav>
 
+          {/* UPCOMING FEATURES */}
+
           <div className="mt-8 border-t border-white/10 pt-6">
             <p className="mb-3 px-3 text-[10px] font-semibold tracking-[.15em] text-white/40">
               COMING SOON
             </p>
 
             <div className="space-y-1">
-              <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-white/35">
-                <CalendarDays size={18} />
-                Content calendar
-              </div>
-
               <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-white/35">
                 <Settings2 size={18} />
                 Integrations
@@ -153,10 +166,13 @@ export function AppShell({
           </div>
         </div>
 
+        {/* SIGNED-IN USER */}
+
         <div className="mt-auto border-t border-white/10 p-4">
           <div className="mb-3 flex items-center gap-3 rounded-xl bg-white/[.06] p-3">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#ff855c] font-bold">
-              {(user.name || user.email)[0]?.toUpperCase()}
+              {(user.name || user.email)[0]
+                ?.toUpperCase()}
             </div>
 
             <div className="min-w-0">
@@ -181,7 +197,12 @@ export function AppShell({
         </div>
       </aside>
 
+      {/* MAIN APP AREA */}
+
       <div className="min-w-0 flex-1">
+
+        {/* TOP WORKSPACE BAR */}
+
         <header className="border-b border-[#e9e9ed] bg-white">
           <div className="flex flex-wrap items-center gap-2 px-4 py-3 lg:px-7">
             <span className="mr-2 text-[11px] font-semibold tracking-wider text-[#8b929f]">
@@ -217,11 +238,14 @@ export function AppShell({
               />
 
               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#fff0e9] text-sm font-bold text-[#e66e45]">
-                {(user.name || user.email)[0]?.toUpperCase()}
+                {(user.name || user.email)[0]
+                  ?.toUpperCase()}
               </div>
             </div>
           </div>
         </header>
+
+        {/* CURRENT PAGE */}
 
         <main className="mx-auto max-w-[1440px] p-4 sm:p-6 lg:p-8">
           {children}
