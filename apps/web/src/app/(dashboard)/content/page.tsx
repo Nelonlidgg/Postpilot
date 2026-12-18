@@ -14,7 +14,6 @@ import {
 
 import {
   CalendarClock,
-  CheckCircle2,
   FilePenLine,
   Pencil,
   Plus,
@@ -24,6 +23,11 @@ import {
 } from 'lucide-react';
 
 import { apiRequest } from '@/lib/api-client';
+
+import {
+  PublishingStatusBadge,
+  PublishingStatusDetails,
+} from '@/components/publishing-status';
 
 import type {
   ContentPost,
@@ -42,35 +46,11 @@ function formatDate(value: string | null) {
     return 'Not available';
   }
 
-  return new Date(value).toLocaleString();
-}
+  const date = new Date(value);
 
-function StatusBadge({
-  status,
-}: {
-  status: ContentPost['status'];
-}) {
-  const styles = {
-    DRAFT: 'bg-slate-100 text-slate-700',
-    SCHEDULED: 'bg-orange-50 text-orange-700',
-    SIMULATED: 'bg-green-50 text-green-700',
-    FAILED: 'bg-red-50 text-red-700',
-  };
-
-  const labels = {
-    DRAFT: 'Draft',
-    SCHEDULED: 'Scheduled',
-    SIMULATED: 'Simulated',
-    FAILED: 'Failed',
-  };
-
-  return (
-    <span
-      className={`rounded-full px-3 py-1 text-xs font-semibold ${styles[status]}`}
-    >
-      {labels[status]}
-    </span>
-  );
+  return Number.isNaN(date.getTime())
+    ? 'Invalid date'
+    : date.toLocaleString();
 }
 
 export default function ContentPage() {
@@ -96,7 +76,7 @@ export default function ContentPage() {
   const [message, setMessage] = useState('');
 
   // -------------------------------------------
-  // Load workspaces
+  // WORKSPACES
   // -------------------------------------------
 
   const workspaces = useQuery({
@@ -130,7 +110,7 @@ export default function ContentPage() {
     workspace?.role === 'EDITOR';
 
   // -------------------------------------------
-  // Fetch posts and refresh scheduled content
+  // CONTENT QUERY
   // -------------------------------------------
 
   const posts = useQuery({
@@ -145,23 +125,34 @@ export default function ContentPage() {
 
     retry: false,
 
+    // Phase 08E:
+    // Refresh while content is scheduled
+    // or actively processing.
     refetchInterval: (query) => {
       const items = query.state.data;
 
-      return items?.some(
-        (post) => post.status === 'SCHEDULED',
-      )
-        ? 10_000
+      const hasActivePublishing =
+        items?.some(
+          (post) =>
+            post.status === 'SCHEDULED' ||
+            post.status === 'PROCESSING',
+        );
+
+      return hasActivePublishing
+        ? 5_000
         : false;
     },
   });
 
   // -------------------------------------------
-  // Load connected social accounts
+  // SOCIAL ACCOUNTS
   // -------------------------------------------
 
   const accounts = useQuery({
-    queryKey: ['social-accounts', workspaceId],
+    queryKey: [
+      'social-accounts',
+      workspaceId,
+    ],
 
     enabled: Boolean(workspaceId),
 
@@ -180,7 +171,7 @@ export default function ContentPage() {
     );
 
   // -------------------------------------------
-  // Helpers
+  // HELPERS
   // -------------------------------------------
 
   async function reloadPosts() {
@@ -202,7 +193,7 @@ export default function ContentPage() {
   }
 
   // -------------------------------------------
-  // Create or update drafts
+  // SAVE OR UPDATE DRAFT
   // -------------------------------------------
 
   const savePost = useMutation({
@@ -211,10 +202,16 @@ export default function ContentPage() {
         ? `/api/backend/content/workspaces/${workspaceId}/posts/${editingId}`
         : `/api/backend/content/workspaces/${workspaceId}/posts`;
 
-      return apiRequest<ContentPost>(path, {
-        method: editingId ? 'PATCH' : 'POST',
-        body: JSON.stringify(input),
-      });
+      return apiRequest<ContentPost>(
+        path,
+        {
+          method: editingId
+            ? 'PATCH'
+            : 'POST',
+
+          body: JSON.stringify(input),
+        },
+      );
     },
 
     onSuccess: async () => {
@@ -237,7 +234,7 @@ export default function ContentPage() {
   });
 
   // -------------------------------------------
-  // Schedule a draft
+  // SCHEDULE CONTENT
   // -------------------------------------------
 
   const schedulePost = useMutation({
@@ -252,6 +249,7 @@ export default function ContentPage() {
         `/api/backend/content/workspaces/${workspaceId}/posts/${postId}/schedule`,
         {
           method: 'POST',
+
           body: JSON.stringify({
             scheduledAt,
           }),
@@ -260,10 +258,11 @@ export default function ContentPage() {
 
     onSuccess: async () => {
       setMessage(
-        'Content scheduled successfully. PostPilot will simulate processing when it becomes due.',
+        'Content scheduled successfully. PostPilot will simulate publishing when it becomes due.',
       );
 
       setError('');
+
       await reloadPosts();
     },
 
@@ -274,7 +273,7 @@ export default function ContentPage() {
   });
 
   // -------------------------------------------
-  // Unschedule or return failed content to draft
+  // RETURN CONTENT TO DRAFT
   // -------------------------------------------
 
   const unschedulePost = useMutation({
@@ -292,6 +291,7 @@ export default function ContentPage() {
       );
 
       setError('');
+
       await reloadPosts();
     },
 
@@ -302,7 +302,7 @@ export default function ContentPage() {
   });
 
   // -------------------------------------------
-  // Delete drafts
+  // DELETE DRAFT
   // -------------------------------------------
 
   const deletePost = useMutation({
@@ -328,19 +328,24 @@ export default function ContentPage() {
   });
 
   // -------------------------------------------
-  // Form actions
+  // FORM ACTIONS
   // -------------------------------------------
 
-  function handleSave(event: FormEvent) {
+  function handleSave(
+    event: FormEvent<HTMLFormElement>,
+  ) {
     event.preventDefault();
 
-    if (!canEdit) return;
+    if (!canEdit) {
+      return;
+    }
 
     clearNotifications();
 
     savePost.mutate({
       title: title.trim(),
       body: body.trim(),
+
       ...(accountId
         ? { socialAccountId: accountId }
         : {}),
@@ -348,11 +353,14 @@ export default function ContentPage() {
   }
 
   function startEditing(post: ContentPost) {
-    if (post.status !== 'DRAFT') return;
+    if (post.status !== 'DRAFT') {
+      return;
+    }
 
     setEditingId(post.id);
     setTitle(post.title);
     setBody(post.body);
+
     setAccountId(
       post.socialAccountId ?? '',
     );
@@ -366,7 +374,12 @@ export default function ContentPage() {
   }
 
   function handleSchedule(post: ContentPost) {
-    const localValue = scheduleTimes[post.id];
+    if (!canEdit) {
+      return;
+    }
+
+    const localValue =
+      scheduleTimes[post.id];
 
     if (!localValue) {
       setError(
@@ -384,7 +397,10 @@ export default function ContentPage() {
       return;
     }
 
-    if (date.getTime() <= Date.now() + 60_000) {
+    if (
+      date.getTime() <=
+      Date.now() + 60_000
+    ) {
       setError(
         'Choose a time at least one minute in the future.',
       );
@@ -400,20 +416,28 @@ export default function ContentPage() {
   }
 
   function handleDelete(post: ContentPost) {
-    if (post.status !== 'DRAFT') return;
+    if (
+      !canEdit ||
+      post.status !== 'DRAFT'
+    ) {
+      return;
+    }
 
     const confirmed = window.confirm(
       `Delete draft "${post.title}"?`,
     );
 
-    if (!confirmed) return;
+    if (!confirmed) {
+      return;
+    }
 
     clearNotifications();
+
     deletePost.mutate(post.id);
   }
 
   // -------------------------------------------
-  // Initial loading and error states
+  // LOADING AND ERROR STATES
   // -------------------------------------------
 
   if (workspaces.isPending) {
@@ -434,7 +458,9 @@ export default function ContentPage() {
         <button
           type="button"
           className="btn-secondary mt-4"
-          onClick={() => workspaces.refetch()}
+          onClick={() =>
+            workspaces.refetch()
+          }
         >
           <RefreshCcw size={16} />
           Retry
@@ -452,7 +478,7 @@ export default function ContentPage() {
   }
 
   // -------------------------------------------
-  // Derived statistics
+  // CONTENT STATISTICS
   // -------------------------------------------
 
   const allPosts = posts.data ?? [];
@@ -463,6 +489,10 @@ export default function ContentPage() {
 
   const scheduled = allPosts.filter(
     (post) => post.status === 'SCHEDULED',
+  );
+
+  const processing = allPosts.filter(
+    (post) => post.status === 'PROCESSING',
   );
 
   const simulated = allPosts.filter(
@@ -487,6 +517,10 @@ export default function ContentPage() {
       value: scheduled.length,
     },
     {
+      label: 'Processing',
+      value: processing.length,
+    },
+    {
       label: 'Simulated',
       value: simulated.length,
     },
@@ -496,9 +530,14 @@ export default function ContentPage() {
     },
   ];
 
+  // -------------------------------------------
+  // PAGE
+  // -------------------------------------------
+
   return (
     <div className="space-y-7">
-      {/* Header */}
+
+      {/* HEADER */}
 
       <header className="flex flex-wrap items-end justify-between gap-5">
         <div>
@@ -511,8 +550,8 @@ export default function ContentPage() {
           </h1>
 
           <p className="mt-3 text-sm text-[#737986]">
-            Create drafts, schedule content, and
-            monitor background processing.
+            Create drafts, schedule content,
+            and monitor reliable background publishing.
           </p>
         </div>
 
@@ -537,19 +576,21 @@ export default function ContentPage() {
               clearNotifications();
             }}
           >
-            {availableWorkspaces.map((item) => (
-              <option
-                key={item.id}
-                value={item.id}
-              >
-                {item.name}
-              </option>
-            ))}
+            {availableWorkspaces.map(
+              (item) => (
+                <option
+                  key={item.id}
+                  value={item.id}
+                >
+                  {item.name}
+                </option>
+              ),
+            )}
           </select>
         </div>
       </header>
 
-      {/* Notifications */}
+      {/* NOTIFICATIONS */}
 
       {error && (
         <p
@@ -569,9 +610,9 @@ export default function ContentPage() {
         </p>
       )}
 
-      {/* Statistics */}
+      {/* STATISTICS */}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-6">
         {stats.map((item) => (
           <div
             key={item.label}
@@ -590,7 +631,7 @@ export default function ContentPage() {
         ))}
       </div>
 
-      {/* Draft editor */}
+      {/* DRAFT EDITOR */}
 
       {canEdit && (
         <section className="panel">
@@ -608,8 +649,8 @@ export default function ContentPage() {
               </h2>
 
               <p className="mt-1 text-sm text-[#737986]">
-                Write content and save it before
-                scheduling.
+                Write content and save it
+                before scheduling.
               </p>
             </div>
           </div>
@@ -686,15 +727,17 @@ export default function ContentPage() {
                   Choose later
                 </option>
 
-                {availableAccounts.map((account) => (
-                  <option
-                    key={account.id}
-                    value={account.id}
-                  >
-                    {account.displayName} (
-                    {account.provider})
-                  </option>
-                ))}
+                {availableAccounts.map(
+                  (account) => (
+                    <option
+                      key={account.id}
+                      value={account.id}
+                    >
+                      {account.displayName} (
+                      {account.provider})
+                    </option>
+                  ),
+                )}
               </select>
 
               <p className="mt-2 text-xs text-[#8b929f]">
@@ -733,7 +776,7 @@ export default function ContentPage() {
         </section>
       )}
 
-      {/* Content list */}
+      {/* CONTENT LIST */}
 
       <section className="panel">
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
@@ -750,7 +793,7 @@ export default function ContentPage() {
 
               <p className="mt-1 text-sm text-[#737986]">
                 Review drafts and monitor
-                scheduled content.
+                publishing progress.
               </p>
             </div>
           </div>
@@ -758,10 +801,13 @@ export default function ContentPage() {
           <button
             type="button"
             className="btn-secondary"
-            onClick={() => posts.refetch()}
+            onClick={() =>
+              posts.refetch()
+            }
             disabled={posts.isFetching}
           >
             <RefreshCcw size={15} />
+
             {posts.isFetching
               ? 'Refreshing...'
               : 'Refresh list'}
@@ -807,6 +853,8 @@ export default function ContentPage() {
               key={post.id}
               className="rounded-2xl border border-[#e8e9ed] p-5"
             >
+              {/* POST HEADER */}
+
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="text-lg font-semibold">
@@ -820,14 +868,18 @@ export default function ContentPage() {
                   </p>
                 </div>
 
-                <StatusBadge
+                <PublishingStatusBadge
                   status={post.status}
                 />
               </div>
 
+              {/* POST CONTENT */}
+
               <p className="mt-4 whitespace-pre-wrap break-words text-sm leading-6 text-[#4f5664]">
                 {post.body}
               </p>
+
+              {/* SCHEDULE INFORMATION */}
 
               <p className="mt-4 text-xs text-[#737986]">
                 {post.scheduledAt
@@ -837,52 +889,21 @@ export default function ContentPage() {
                   : 'Not scheduled'}
               </p>
 
-              {/* Mock publishing success */}
+              {/* PHASE 08E:
+                  PROCESSING, RETRIES,
+                  SUCCESS, AND FAILURE */}
 
-              {post.status === 'SIMULATED' && (
-                <div className="mt-3 rounded-xl border border-green-100 bg-green-50 p-3 text-sm text-green-800">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 size={17} />
+              <PublishingStatusDetails
+                post={post}
+              />
 
-                    <p className="font-semibold">
-                      Mock publishing completed
-                    </p>
-                  </div>
-
-                  <p className="mt-2">
-                    Processed:{' '}
-                    {formatDate(post.processedAt)}
-                  </p>
-
-                  <p className="mt-1 text-xs">
-                    This content was not uploaded
-                    to YouTube.
-                  </p>
-                </div>
-              )}
-
-              {/* Processing failure */}
-
-              {post.status === 'FAILED' && (
-                <div
-                  role="alert"
-                  className="mt-3 rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-700"
-                >
-                  <p className="font-semibold">
-                    Processing failed
-                  </p>
-
-                  <p className="mt-2">
-                    {post.lastPublishError ??
-                      'An unknown processing error occurred.'}
-                  </p>
-                </div>
-              )}
-
-              {/* Actions */}
+              {/* ACTIONS */}
 
               {canEdit && (
                 <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-[#ececf0] pt-4">
+
+                  {/* DRAFT ACTIONS */}
+
                   {post.status === 'DRAFT' && (
                     <>
                       <button
@@ -945,6 +966,8 @@ export default function ContentPage() {
                     </>
                   )}
 
+                  {/* SCHEDULED OR FAILED ACTIONS */}
+
                   {(post.status === 'SCHEDULED' ||
                     post.status === 'FAILED') && (
                     <button
@@ -955,6 +978,7 @@ export default function ContentPage() {
                       }
                       onClick={() => {
                         clearNotifications();
+
                         unschedulePost.mutate(
                           post.id,
                         );
@@ -968,7 +992,11 @@ export default function ContentPage() {
                     </button>
                   )}
 
-                  {/* Simulated posts are read-only */}
+                  {/* PROCESSING POSTS:
+                      NO USER ACTIONS ALLOWED.
+
+                      SIMULATED POSTS:
+                      READ-ONLY. */}
                 </div>
               )}
             </article>
@@ -976,13 +1004,14 @@ export default function ContentPage() {
         </div>
       </section>
 
-      {/* Publishing disclaimer */}
+      {/* PUBLISHING DISCLAIMER */}
 
       <p className="text-xs leading-6 text-[#8b929f]">
         PostPilot processes scheduled content
         using a Redis-backed background worker.
-        Processing is simulated and no content
-        is uploaded to YouTube yet.
+
+        Publishing is currently simulated.
+        No content is uploaded to YouTube yet.
       </p>
     </div>
   );

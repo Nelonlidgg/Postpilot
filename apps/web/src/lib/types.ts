@@ -82,9 +82,11 @@ export interface SocialConnectResponse {
 // Phase 06–07 — Content and background processing
 // ---------------------------------------------
 
+
 export type ContentStatus =
   | 'DRAFT'
   | 'SCHEDULED'
+  | 'PROCESSING'
   | 'SIMULATED'
   | 'FAILED';
 
@@ -101,6 +103,13 @@ export interface ContentPost {
   scheduledAt: string | null;
   processedAt: string | null;
   lastPublishError: string | null;
+
+  // Phase 08 reliability metadata
+  attemptCount: number;
+  processingStartedAt: string | null;
+  lastAttemptAt: string | null;
+  nextRetryAt: string | null;
+  processingLeaseUntil: string | null;
 
   createdAt: string;
   updatedAt: string;
