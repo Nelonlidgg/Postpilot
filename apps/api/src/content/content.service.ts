@@ -23,6 +23,10 @@ export class ContentService {
     private readonly prisma: PrismaService,
   ) {}
 
+  // -------------------------------------------
+  // WORKSPACE ACCESS CONTROL
+  // -------------------------------------------
+
   private async requireMember(
     workspaceId: string,
     userId: string,
@@ -57,6 +61,10 @@ export class ContentService {
     return membership;
   }
 
+  // -------------------------------------------
+  // SOCIAL ACCOUNT VALIDATION
+  // -------------------------------------------
+
   private async requireChannel(
     workspaceId: string,
     accountId: string,
@@ -87,6 +95,10 @@ export class ContentService {
     return account;
   }
 
+  // -------------------------------------------
+  // FIND CONTENT
+  // -------------------------------------------
+
   private async findPost(
     workspaceId: string,
     postId: string,
@@ -108,6 +120,10 @@ export class ContentService {
     return post;
   }
 
+  // -------------------------------------------
+  // LIST CONTENT
+  // -------------------------------------------
+
   async list(
     workspaceId: string,
     userId: string,
@@ -118,7 +134,9 @@ export class ContentService {
     );
 
     return this.prisma.contentPost.findMany({
-      where: { workspaceId },
+      where: {
+        workspaceId,
+      },
       include: {
         socialAccount: {
           select: {
@@ -134,6 +152,10 @@ export class ContentService {
       },
     });
   }
+
+  // -------------------------------------------
+  // CREATE CONTENT
+  // -------------------------------------------
 
   async create(
     workspaceId: string,
@@ -175,6 +197,10 @@ export class ContentService {
     });
   }
 
+  // -------------------------------------------
+  // UPDATE DRAFT CONTENT
+  // -------------------------------------------
+
   async update(
     workspaceId: string,
     postId: string,
@@ -192,7 +218,9 @@ export class ContentService {
       postId,
     );
 
-    if (post.status !== ContentStatus.DRAFT) {
+    if (
+      post.status !== ContentStatus.DRAFT
+    ) {
       throw new BadRequestException(
         'Unschedule this content before editing',
       );
@@ -222,14 +250,18 @@ export class ContentService {
     }
 
     return this.prisma.contentPost.update({
-      where: { id: postId },
+      where: {
+        id: postId,
+      },
       data: {
         ...(title !== undefined
           ? { title }
           : {}),
+
         ...(body !== undefined
           ? { body }
           : {}),
+
         ...(dto.socialAccountId !== undefined
           ? {
               socialAccountId:
@@ -239,6 +271,10 @@ export class ContentService {
       },
     });
   }
+
+  // -------------------------------------------
+  // SCHEDULE CONTENT
+  // -------------------------------------------
 
   async schedule(
     workspaceId: string,
@@ -276,6 +312,7 @@ export class ContentService {
       post.socialAccountId,
     );
 
+    // Require an explicit timezone.
     if (
       !/(Z|[+-]\d{2}:\d{2})$/i.test(
         scheduledAt,
@@ -297,51 +334,85 @@ export class ContentService {
       );
     }
 
+    // Reset reliability tracking whenever
+    // a draft begins a new scheduling cycle.
     return this.prisma.contentPost.update({
-      where: { id: postId },
+      where: {
+        id: postId,
+      },
       data: {
         status: ContentStatus.SCHEDULED,
         scheduledAt: date,
+
+        processedAt: null,
+        lastPublishError: null,
+
+        attemptCount: 0,
+        processingToken: null,
+        processingLeaseUntil: null,
+        processingStartedAt: null,
+        lastAttemptAt: null,
+        nextRetryAt: null,
       },
     });
   }
 
-  
-async unschedule(
-  workspaceId: string,
-  postId: string,
-  userId: string,
-) {
-  await this.requireMember(
-    workspaceId,
-    userId,
-    true,
-  );
+  // -------------------------------------------
+  // RETURN SCHEDULED OR FAILED CONTENT TO DRAFT
+  // -------------------------------------------
 
-  const post = await this.findPost(
-    workspaceId,
-    postId,
-  );
-
-  if (
-    post.status !== ContentStatus.SCHEDULED &&
-    post.status !== ContentStatus.FAILED
+  async unschedule(
+    workspaceId: string,
+    postId: string,
+    userId: string,
   ) {
-    throw new BadRequestException(
-      'Only scheduled or failed content can return to drafts',
+    await this.requireMember(
+      workspaceId,
+      userId,
+      true,
     );
+
+    const post = await this.findPost(
+      workspaceId,
+      postId,
+    );
+
+    if (
+      post.status !== ContentStatus.SCHEDULED &&
+      post.status !== ContentStatus.FAILED
+    ) {
+      throw new BadRequestException(
+        'Only scheduled or failed content can return to drafts',
+      );
+    }
+
+    // Reset the previous processing cycle.
+    // This allows a previously failed post
+    // to receive a fresh attempt budget.
+    return this.prisma.contentPost.update({
+      where: {
+        id: postId,
+      },
+      data: {
+        status: ContentStatus.DRAFT,
+        scheduledAt: null,
+
+        processedAt: null,
+        lastPublishError: null,
+
+        attemptCount: 0,
+        processingToken: null,
+        processingLeaseUntil: null,
+        processingStartedAt: null,
+        lastAttemptAt: null,
+        nextRetryAt: null,
+      },
+    });
   }
 
-  return this.prisma.contentPost.update({
-    where: { id: postId },
-    data: {
-      status: ContentStatus.DRAFT,
-      scheduledAt: null,
-      processedAt: null,
-      lastPublishError: null,
-    },
-  });
-}
+  // -------------------------------------------
+  // DELETE CONTENT
+  // -------------------------------------------
 
   async remove(
     workspaceId: string,
@@ -368,9 +439,13 @@ async unschedule(
     }
 
     await this.prisma.contentPost.delete({
-      where: { id: postId },
+      where: {
+        id: postId,
+      },
     });
 
-    return { message: 'Content deleted' };
+    return {
+      message: 'Content deleted',
+    };
   }
 }

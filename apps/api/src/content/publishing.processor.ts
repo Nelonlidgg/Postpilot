@@ -1,19 +1,17 @@
 
+import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
-
 import {
   OnWorkerEvent,
   Processor,
   WorkerHost,
 } from '@nestjs/bullmq';
-
 import type { Job } from 'bullmq';
 
 import {
   ContentStatus,
   SocialConnectionStatus,
 } from '../generated/prisma/enums.js';
-
 import { PrismaService } from '../prisma/prisma.service.js';
 
 import {
@@ -27,9 +25,10 @@ import {
   type PublishPostJobData,
 } from './publishing-dispatch.service.js';
 
-@Processor(CONTENT_QUEUE, {
-  concurrency: 1,
-})
+export const MAX_PUBLISH_ATTEMPTS = 3;
+export const PROCESSING_LEASE_MS = 120_000;
+
+@Processor(CONTENT_QUEUE, { concurrency: 1 })
 export class PublishingProcessor extends WorkerHost {
   private readonly logger = new Logger(
     PublishingProcessor.name,
@@ -63,27 +62,34 @@ export class PublishingProcessor extends WorkerHost {
   private async processPost(
     job: Job<PublishPostJobData>,
   ): Promise<void> {
-    const { postId, scheduledAt: timestamp } =
-      job.data;
-
-    const scheduledAt = new Date(timestamp);
+    const data = job.data;
 
     if (
-      !postId ||
+      !data ||
+      typeof data.postId !== 'string' ||
+      typeof data.scheduledAt !== 'string'
+    ) {
+      throw new Error('Invalid publishing job data');
+    }
+
+    const scheduledAt = new Date(data.scheduledAt);
+
+    if (
+      !data.postId ||
       Number.isNaN(scheduledAt.getTime())
     ) {
-      throw new Error(
-        'Invalid publishing job data',
-      );
+      throw new Error('Invalid publishing job data');
     }
 
     const post =
       await this.prisma.contentPost.findUnique({
-        where: { id: postId },
+        where: { id: data.postId },
         select: {
           id: true,
           status: true,
           scheduledAt: true,
+          attemptCount: true,
+          processingToken: true,
           socialAccountId: true,
           socialAccount: {
             select: { status: true },
@@ -91,6 +97,8 @@ export class PublishingProcessor extends WorkerHost {
         },
       });
 
+    // Ignore deleted posts, older schedules,
+    // and posts that are already complete.
     if (
       !post ||
       !post.scheduledAt ||
@@ -100,41 +108,73 @@ export class PublishingProcessor extends WorkerHost {
       return;
     }
 
-    // First attempt starts from SCHEDULED.
-    // A BullMQ retry resumes from PROCESSING.
-    const firstAttempt =
+    const isFirstAttempt =
       post.status === ContentStatus.SCHEDULED;
 
-    const retryAttempt =
+    const isRetry =
       post.status === ContentStatus.PROCESSING &&
+      post.processingToken === null &&
       job.attemptsMade > 0;
 
-    if (!firstAttempt && !retryAttempt) {
+    if (!isFirstAttempt && !isRetry) {
+      return;
+    }
+
+    if (post.scheduledAt > new Date()) {
+      return;
+    }
+
+    // Enforce the total limit in PostgreSQL,
+    // including attempts before crash recovery.
+    if (post.attemptCount >= MAX_PUBLISH_ATTEMPTS) {
+      await this.prisma.contentPost.updateMany({
+        where: {
+          id: post.id,
+          status: post.status,
+          scheduledAt: post.scheduledAt,
+          processingToken: null,
+        },
+        data: {
+          status: ContentStatus.FAILED,
+          nextRetryAt: null,
+          processingStartedAt: null,
+          processingLeaseUntil: null,
+          lastPublishError:
+            'Maximum publishing attempts reached.',
+        },
+      });
       return;
     }
 
     const now = new Date();
+    const token = randomUUID();
 
-    if (post.scheduledAt > now) {
-      return;
-    }
+    const leaseUntil = new Date(
+      now.getTime() + PROCESSING_LEASE_MS,
+    );
 
+    // Atomic ownership claim. A competing worker
+    // cannot claim the same post simultaneously.
     const claim =
       await this.prisma.contentPost.updateMany({
         where: {
           id: post.id,
-          status: firstAttempt
+          status: isFirstAttempt
             ? ContentStatus.SCHEDULED
             : ContentStatus.PROCESSING,
           scheduledAt: post.scheduledAt,
+          processingToken: null,
+          attemptCount: post.attemptCount,
         },
         data: {
           status: ContentStatus.PROCESSING,
+          processingToken: token,
+          processingLeaseUntil: leaseUntil,
           processingStartedAt: now,
           lastAttemptAt: now,
           attemptCount: { increment: 1 },
-          lastPublishError: null,
           nextRetryAt: null,
+          lastPublishError: null,
         },
       });
 
@@ -142,21 +182,27 @@ export class PublishingProcessor extends WorkerHost {
       return;
     }
 
-    // Missing/disconnected accounts are not
-    // temporary publishing failures.
+    const currentAttempt = post.attemptCount + 1;
+
+    const ownedWhere = {
+      id: post.id,
+      status: ContentStatus.PROCESSING,
+      scheduledAt: post.scheduledAt,
+      processingToken: token,
+    };
+
+    // A disconnected account is a permanent failure.
     if (
       !post.socialAccountId ||
       post.socialAccount?.status !==
         SocialConnectionStatus.CONNECTED
     ) {
       await this.prisma.contentPost.updateMany({
-        where: {
-          id: post.id,
-          status: ContentStatus.PROCESSING,
-          scheduledAt: post.scheduledAt,
-        },
+        where: ownedWhere,
         data: {
           status: ContentStatus.FAILED,
+          processingToken: null,
+          processingLeaseUntil: null,
           processingStartedAt: null,
           nextRetryAt: null,
           lastPublishError:
@@ -165,7 +211,7 @@ export class PublishingProcessor extends WorkerHost {
       });
 
       this.logger.warn(
-        `Content ${post.id} failed: channel unavailable`,
+        `Content ${post.id}: channel unavailable`,
       );
 
       return;
@@ -173,45 +219,50 @@ export class PublishingProcessor extends WorkerHost {
 
     try {
       // MOCK PUBLISHING ONLY.
-      // No YouTube API request.
-      // No real upload or OAuth token access.
-
+      // No real YouTube upload or token usage.
+      //
+      // The ownership token prevents an older
+      // attempt from overwriting a newer attempt.
       const result =
         await this.prisma.contentPost.updateMany({
           where: {
-            id: post.id,
-            status: ContentStatus.PROCESSING,
-            scheduledAt: post.scheduledAt,
+            ...ownedWhere,
+            processingLeaseUntil: {
+              gt: new Date(),
+            },
           },
           data: {
             status: ContentStatus.SIMULATED,
             processedAt: new Date(),
+            processingToken: null,
+            processingLeaseUntil: null,
             processingStartedAt: null,
             nextRetryAt: null,
             lastPublishError: null,
           },
         });
 
-      if (result.count > 0) {
-        this.logger.log(
-          `Mock publication completed for content ${post.id}`,
+      if (result.count === 0) {
+        // The lease may have expired or ownership
+        // may have transferred. Do not claim success.
+        throw new Error(
+          'Processing ownership expired or changed',
         );
       }
+
+      this.logger.log(
+        `Mock publication completed for content ${post.id}`,
+      );
     } catch (cause: unknown) {
       const error =
         cause instanceof Error
           ? cause
           : new Error(String(cause));
 
-      const maxAttempts =
-        Math.max(1, job.opts.attempts ?? 1);
-
-      // attemptsMade counts earlier failures.
-      const currentAttempt =
-        job.attemptsMade + 1;
-
       const exhausted =
-        currentAttempt >= maxAttempts;
+        currentAttempt >= MAX_PUBLISH_ATTEMPTS ||
+        job.attemptsMade + 1 >=
+          (job.opts.attempts ?? 1);
 
       const backoff = job.opts.backoff;
 
@@ -220,39 +271,39 @@ export class PublishingProcessor extends WorkerHost {
         typeof backoff !== 'number' &&
         backoff.type === 'exponential'
           ? backoff.delay ?? 0
-          : 0;
+          : typeof backoff === 'number'
+            ? backoff
+            : 0;
 
       const retryDelay =
         baseDelay *
-        Math.pow(2, currentAttempt - 1);
+        Math.pow(2, job.attemptsMade);
 
-      const retryAt = exhausted
-        ? null
-        : new Date(Date.now() + retryDelay);
-
+      // Release ownership on an ordinary error.
+      // A crashed worker cannot execute this block:
+      // the recovery scanner handles that separately.
       await this.prisma.contentPost.updateMany({
-        where: {
-          id: post.id,
-          status: ContentStatus.PROCESSING,
-          scheduledAt: post.scheduledAt,
-        },
+        where: ownedWhere,
         data: {
           status: exhausted
             ? ContentStatus.FAILED
             : ContentStatus.PROCESSING,
-          processingStartedAt: exhausted
+          processingToken: null,
+          processingLeaseUntil: null,
+          processingStartedAt: null,
+          nextRetryAt: exhausted
             ? null
-            : now,
+            : new Date(Date.now() + retryDelay),
           lastPublishError: error.message,
-          nextRetryAt: retryAt,
         },
       });
 
       this.logger.warn(
-        `Content ${post.id} attempt ${currentAttempt}/${maxAttempts} failed: ${error.message}`,
+        `Content ${post.id} attempt ${currentAttempt}/${MAX_PUBLISH_ATTEMPTS} failed: ${error.message}`,
       );
 
-      // BullMQ must receive an Error to retry.
+      // BullMQ uses the thrown error to schedule
+      // its automatic retry.
       throw error;
     }
   }
