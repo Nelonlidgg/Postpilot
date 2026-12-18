@@ -161,6 +161,7 @@ model SocialOAuthAttempt {
 enum ContentStatus {
   DRAFT
   SCHEDULED
+  PROCESSING
   SIMULATED
   FAILED
 }
@@ -173,11 +174,18 @@ model ContentPost {
 
   title           String
   body            String        @db.Text
-  status           ContentStatus @default(DRAFT)
-  scheduledAt      DateTime?
-  processedAt      DateTime?
-  lastPublishError String?       @db.Text
-  
+  status              ContentStatus @default(DRAFT)
+  scheduledAt         DateTime?
+  processedAt         DateTime?
+  lastPublishError    String?       @db.Text
+
+  attemptCount        Int           @default(0)
+  processingStartedAt DateTime?
+  lastAttemptAt       DateTime?
+  nextRetryAt         DateTime?
+  processingToken     String?       @db.Uuid
+  processingLeaseUntil DateTime?
+
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
