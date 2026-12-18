@@ -50,7 +50,7 @@ export class PublishingProcessor extends WorkerHost {
 
     if (job.name === PUBLISH_POST_JOB) {
       await this.processPost(
-        job.data as PublishPostJobData,
+        job as Job<PublishPostJobData>,
       );
       return;
     }
@@ -61,14 +61,15 @@ export class PublishingProcessor extends WorkerHost {
   }
 
   private async processPost(
-    data: PublishPostJobData,
+    job: Job<PublishPostJobData>,
   ): Promise<void> {
-    const scheduledAt = new Date(
-      data.scheduledAt,
-    );
+    const { postId, scheduledAt: timestamp } =
+      job.data;
+
+    const scheduledAt = new Date(timestamp);
 
     if (
-      !data.postId ||
+      !postId ||
       Number.isNaN(scheduledAt.getTime())
     ) {
       throw new Error(
@@ -78,31 +79,37 @@ export class PublishingProcessor extends WorkerHost {
 
     const post =
       await this.prisma.contentPost.findUnique({
-        where: {
-          id: data.postId,
-        },
+        where: { id: postId },
         select: {
           id: true,
           status: true,
           scheduledAt: true,
           socialAccountId: true,
           socialAccount: {
-            select: {
-              status: true,
-            },
+            select: { status: true },
           },
         },
       });
 
-    // A deleted, cancelled, already processed,
-    // or rescheduled post must not be processed.
     if (
       !post ||
-      post.status !== ContentStatus.SCHEDULED ||
       !post.scheduledAt ||
       post.scheduledAt.getTime() !==
         scheduledAt.getTime()
     ) {
+      return;
+    }
+
+    // First attempt starts from SCHEDULED.
+    // A BullMQ retry resumes from PROCESSING.
+    const firstAttempt =
+      post.status === ContentStatus.SCHEDULED;
+
+    const retryAttempt =
+      post.status === ContentStatus.PROCESSING &&
+      job.attemptsMade > 0;
+
+    if (!firstAttempt && !retryAttempt) {
       return;
     }
 
@@ -112,22 +119,20 @@ export class PublishingProcessor extends WorkerHost {
       return;
     }
 
-    // Atomically claim the exact scheduled version.
-    // Only one worker can successfully claim it.
     const claim =
       await this.prisma.contentPost.updateMany({
         where: {
           id: post.id,
-          status: ContentStatus.SCHEDULED,
+          status: firstAttempt
+            ? ContentStatus.SCHEDULED
+            : ContentStatus.PROCESSING,
           scheduledAt: post.scheduledAt,
         },
         data: {
           status: ContentStatus.PROCESSING,
           processingStartedAt: now,
           lastAttemptAt: now,
-          attemptCount: {
-            increment: 1,
-          },
+          attemptCount: { increment: 1 },
           lastPublishError: null,
           nextRetryAt: null,
         },
@@ -137,8 +142,8 @@ export class PublishingProcessor extends WorkerHost {
       return;
     }
 
-    // A missing or disconnected channel is a
-    // permanent failure for this attempt.
+    // Missing/disconnected accounts are not
+    // temporary publishing failures.
     if (
       !post.socialAccountId ||
       post.socialAccount?.status !==
@@ -153,6 +158,7 @@ export class PublishingProcessor extends WorkerHost {
         data: {
           status: ContentStatus.FAILED,
           processingStartedAt: null,
+          nextRetryAt: null,
           lastPublishError:
             'The connected social account is unavailable.',
         },
@@ -165,9 +171,65 @@ export class PublishingProcessor extends WorkerHost {
       return;
     }
 
-    // MOCK PUBLISHING ONLY.
-    // No video upload or OAuth token usage.
-    const result =
+    try {
+      // MOCK PUBLISHING ONLY.
+      // No YouTube API request.
+      // No real upload or OAuth token access.
+
+      const result =
+        await this.prisma.contentPost.updateMany({
+          where: {
+            id: post.id,
+            status: ContentStatus.PROCESSING,
+            scheduledAt: post.scheduledAt,
+          },
+          data: {
+            status: ContentStatus.SIMULATED,
+            processedAt: new Date(),
+            processingStartedAt: null,
+            nextRetryAt: null,
+            lastPublishError: null,
+          },
+        });
+
+      if (result.count > 0) {
+        this.logger.log(
+          `Mock publication completed for content ${post.id}`,
+        );
+      }
+    } catch (cause: unknown) {
+      const error =
+        cause instanceof Error
+          ? cause
+          : new Error(String(cause));
+
+      const maxAttempts =
+        Math.max(1, job.opts.attempts ?? 1);
+
+      // attemptsMade counts earlier failures.
+      const currentAttempt =
+        job.attemptsMade + 1;
+
+      const exhausted =
+        currentAttempt >= maxAttempts;
+
+      const backoff = job.opts.backoff;
+
+      const baseDelay =
+        backoff &&
+        typeof backoff !== 'number' &&
+        backoff.type === 'exponential'
+          ? backoff.delay ?? 0
+          : 0;
+
+      const retryDelay =
+        baseDelay *
+        Math.pow(2, currentAttempt - 1);
+
+      const retryAt = exhausted
+        ? null
+        : new Date(Date.now() + retryDelay);
+
       await this.prisma.contentPost.updateMany({
         where: {
           id: post.id,
@@ -175,18 +237,23 @@ export class PublishingProcessor extends WorkerHost {
           scheduledAt: post.scheduledAt,
         },
         data: {
-          status: ContentStatus.SIMULATED,
-          processedAt: new Date(),
-          processingStartedAt: null,
-          nextRetryAt: null,
-          lastPublishError: null,
+          status: exhausted
+            ? ContentStatus.FAILED
+            : ContentStatus.PROCESSING,
+          processingStartedAt: exhausted
+            ? null
+            : now,
+          lastPublishError: error.message,
+          nextRetryAt: retryAt,
         },
       });
 
-    if (result.count > 0) {
-      this.logger.log(
-        `Mock publication completed for content ${post.id}`,
+      this.logger.warn(
+        `Content ${post.id} attempt ${currentAttempt}/${maxAttempts} failed: ${error.message}`,
       );
+
+      // BullMQ must receive an Error to retry.
+      throw error;
     }
   }
 

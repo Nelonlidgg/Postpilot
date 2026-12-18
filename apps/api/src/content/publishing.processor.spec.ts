@@ -247,4 +247,141 @@ describe('PublishingProcessor — Phase 08', () => {
       'Invalid publishing job data',
     );
   });
+
+  it('records a temporary failure for retry', async () => {
+    const retryJob = {
+      ...publishJob,
+      attemptsMade: 0,
+      opts: {
+        attempts: 3,
+        backoff: {
+          type: 'exponential',
+          delay: 2000,
+        },
+      },
+    } as Job;
+
+    prisma.contentPost.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(
+        new Error('Temporary publishing error'),
+      )
+      .mockResolvedValueOnce({ count: 1 });
+
+    await expect(
+      processor.process(retryJob),
+    ).rejects.toThrow(
+      'Temporary publishing error',
+    );
+
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: ContentStatus.PROCESSING,
+          lastPublishError:
+            'Temporary publishing error',
+          nextRetryAt: expect.any(Date),
+        }),
+      }),
+    );
+  });
+
+  it('successfully processes a retry', async () => {
+    prisma.contentPost.findUnique
+      .mockResolvedValue(
+        makePost({
+          status: ContentStatus.PROCESSING,
+        }),
+      );
+
+    const retryJob = {
+      ...publishJob,
+      attemptsMade: 1,
+      opts: {
+        attempts: 3,
+        backoff: {
+          type: 'exponential',
+          delay: 2000,
+        },
+      },
+    } as Job;
+
+    await processor.process(retryJob);
+
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          attemptCount: { increment: 1 },
+        }),
+      }),
+    );
+
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: ContentStatus.SIMULATED,
+          lastPublishError: null,
+          nextRetryAt: null,
+        }),
+      }),
+    );
+  });
+
+  it('marks content FAILED after the final attempt', async () => {
+    prisma.contentPost.findUnique
+      .mockResolvedValue(
+        makePost({
+          status: ContentStatus.PROCESSING,
+        }),
+      );
+
+    const finalAttemptJob = {
+      ...publishJob,
+      attemptsMade: 2,
+      opts: {
+        attempts: 3,
+        backoff: {
+          type: 'exponential',
+          delay: 2000,
+        },
+      },
+    } as Job;
+
+    prisma.contentPost.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(
+        new Error('Publishing failed again'),
+      )
+      .mockResolvedValueOnce({ count: 1 });
+
+    await expect(
+      processor.process(finalAttemptJob),
+    ).rejects.toThrow(
+      'Publishing failed again',
+    );
+
+    expect(
+      prisma.contentPost.updateMany,
+    ).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: ContentStatus.FAILED,
+          nextRetryAt: null,
+          processingStartedAt: null,
+          lastPublishError:
+            'Publishing failed again',
+        }),
+      }),
+    );
+  });
 });
