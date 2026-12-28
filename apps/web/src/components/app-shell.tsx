@@ -16,6 +16,7 @@ import {
   FolderKanban,
   LayoutDashboard,
   Link2,
+  ListFilter,
   LogOut,
   Plus,
   Settings2,
@@ -33,6 +34,10 @@ type Props = {
   workspaces: Workspace[];
   children: React.ReactNode;
 };
+
+// ---------------------------------------------
+// APPLICATION NAVIGATION
+// ---------------------------------------------
 
 const navigation = [
   {
@@ -60,6 +65,11 @@ const navigation = [
     href: '/calendar',
     icon: CalendarDays,
   },
+  {
+    label: 'Content Explorer',
+    href: '/explore',
+    icon: ListFilter,
+  },
 ];
 
 export function AppShell({
@@ -72,9 +82,12 @@ export function AppShell({
 
   async function signOut() {
     try {
-      await apiRequest('/api/auth/logout', {
-        method: 'POST',
-      });
+      await apiRequest(
+        '/api/auth/logout',
+        {
+          method: 'POST',
+        },
+      );
     } finally {
       router.replace('/login');
       router.refresh();
@@ -115,7 +128,11 @@ export function AppShell({
 
           <nav className="space-y-1">
             {navigation.map(
-              ({ label, href, icon: Icon }) => {
+              ({
+                label,
+                href,
+                icon: Icon,
+              }) => {
                 const active =
                   pathname === href;
 
@@ -150,18 +167,16 @@ export function AppShell({
             )}
           </nav>
 
-          {/* UPCOMING FEATURES */}
+          {/* FUTURE FEATURES */}
 
           <div className="mt-8 border-t border-white/10 pt-6">
             <p className="mb-3 px-3 text-[10px] font-semibold tracking-[.15em] text-white/40">
               COMING SOON
             </p>
 
-            <div className="space-y-1">
-              <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-white/35">
-                <Settings2 size={18} />
-                Integrations
-              </div>
+            <div className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-white/35">
+              <Settings2 size={18} />
+              Integrations
             </div>
           </div>
         </div>
@@ -177,7 +192,8 @@ export function AppShell({
 
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">
-                {user.name || 'PostPilot user'}
+                {user.name ||
+                  'PostPilot user'}
               </p>
 
               <p className="truncate text-xs text-white/50">
@@ -197,11 +213,11 @@ export function AppShell({
         </div>
       </aside>
 
-      {/* MAIN APP AREA */}
+      {/* MAIN AREA */}
 
       <div className="min-w-0 flex-1">
 
-        {/* TOP WORKSPACE BAR */}
+        {/* WORKSPACE HEADER */}
 
         <header className="border-b border-[#e9e9ed] bg-white">
           <div className="flex flex-wrap items-center gap-2 px-4 py-3 lg:px-7">
@@ -209,19 +225,21 @@ export function AppShell({
               WORKSPACES
             </span>
 
-            {workspaces.map((workspace) => (
-              <Link
-                key={workspace.id}
-                href={`/workspaces?workspace=${workspace.id}`}
-                className="flex max-w-[190px] items-center gap-2 rounded-xl border border-[#e7e8ed] bg-[#fbfbfc] px-3 py-2 text-sm font-medium text-[#354052] hover:border-[#f47a4c]"
-              >
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#ff855c]" />
+            {workspaces.map(
+              (workspace) => (
+                <Link
+                  key={workspace.id}
+                  href={`/workspaces?workspace=${workspace.id}`}
+                  className="flex max-w-[190px] items-center gap-2 rounded-xl border border-[#e7e8ed] bg-[#fbfbfc] px-3 py-2 text-sm font-medium text-[#354052] hover:border-[#f47a4c]"
+                >
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#ff855c]" />
 
-                <span className="truncate">
-                  {workspace.name}
-                </span>
-              </Link>
-            ))}
+                  <span className="truncate">
+                    {workspace.name}
+                  </span>
+                </Link>
+              ),
+            )}
 
             <Link
               href="/workspaces"
