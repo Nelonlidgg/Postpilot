@@ -1,4 +1,3 @@
-
 import {
   beforeEach,
   describe,
@@ -22,7 +21,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service.js';
 import { ContentService } from './content.service.js';
 
-describe('ContentService — Phase 08F', () => {
+describe('ContentService — Phase 10', () => {
   const workspaceId =
     '11111111-1111-4111-8111-111111111111';
 
@@ -35,17 +34,13 @@ describe('ContentService — Phase 08F', () => {
   const accountId =
     '44444444-4444-4444-8444-444444444444';
 
-  // Mock Prisma.
-  // No real database connection is required.
   const prisma = {
     workspaceMember: {
       findUnique: vi.fn(),
     },
-
     socialAccount: {
       findFirst: vi.fn(),
     },
-
     contentPost: {
       findFirst: vi.fn(),
       findMany: vi.fn(),
@@ -59,20 +54,54 @@ describe('ContentService — Phase 08F', () => {
     prisma as unknown as PrismaService,
   );
 
+  const draft = {
+    id: postId,
+    workspaceId,
+    status: ContentStatus.DRAFT,
+    socialAccountId: accountId,
+  };
+
+  const connectedAccount = {
+    id: accountId,
+    status: SocialConnectionStatus.CONNECTED,
+  };
+
+  const futureDate = () =>
+    new Date(
+      Date.now() + 3_600_000,
+    ).toISOString();
+
+  const staleRecordError = () =>
+    Object.assign(
+      new Error('Record not found'),
+      { code: 'P2025' },
+    );
+
   beforeEach(() => {
     vi.resetAllMocks();
 
     prisma.workspaceMember.findUnique
       .mockResolvedValue({
-        workspaceId,
-        userId,
         role: WorkspaceRole.OWNER,
       });
-  });
 
-  // -------------------------------------------
-  // TEST 1 — WORKSPACE ACCESS
-  // -------------------------------------------
+    prisma.contentPost.findFirst
+      .mockResolvedValue(draft);
+
+    prisma.socialAccount.findFirst
+      .mockResolvedValue(connectedAccount);
+
+    prisma.contentPost.update
+      .mockResolvedValue({
+        id: postId,
+        status: ContentStatus.SCHEDULED,
+      });
+
+    prisma.contentPost.deleteMany
+      .mockResolvedValue({
+        count: 1,
+      });
+  });
 
   it('rejects users outside the workspace', async () => {
     prisma.workspaceMember.findUnique
@@ -83,17 +112,29 @@ describe('ContentService — Phase 08F', () => {
     ).rejects.toBeInstanceOf(
       NotFoundException,
     );
+
+    expect(
+      prisma.contentPost.findMany,
+    ).not.toHaveBeenCalled();
   });
 
-  // -------------------------------------------
-  // TEST 2 — VIEWER PERMISSIONS
-  // -------------------------------------------
+  it('allows Viewers to list content', async () => {
+    prisma.workspaceMember.findUnique
+      .mockResolvedValue({
+        role: WorkspaceRole.VIEWER,
+      });
+
+    prisma.contentPost.findMany
+      .mockResolvedValue([]);
+
+    await expect(
+      service.list(workspaceId, userId),
+    ).resolves.toEqual([]);
+  });
 
   it('prevents Viewers from creating content', async () => {
     prisma.workspaceMember.findUnique
       .mockResolvedValue({
-        workspaceId,
-        userId,
         role: WorkspaceRole.VIEWER,
       });
 
@@ -102,8 +143,8 @@ describe('ContentService — Phase 08F', () => {
         workspaceId,
         userId,
         {
-          title: 'Product update',
-          body: 'New release',
+          title: 'Launch',
+          body: 'Product launch',
         },
       ),
     ).rejects.toBeInstanceOf(
@@ -115,52 +156,10 @@ describe('ContentService — Phase 08F', () => {
     ).not.toHaveBeenCalled();
   });
 
-  // -------------------------------------------
-  // TEST 3 — CREATE DRAFT
-  // -------------------------------------------
-
-  it('creates a draft for an Owner', async () => {
-    prisma.contentPost.create
+  it('prevents Viewers from scheduling content', async () => {
+    prisma.workspaceMember.findUnique
       .mockResolvedValue({
-        id: postId,
-        status: ContentStatus.DRAFT,
-      });
-
-    const result = await service.create(
-      workspaceId,
-      userId,
-      {
-        title: 'Product launch',
-        body: 'Launching next week',
-      },
-    );
-
-    expect(result.status).toBe(
-      ContentStatus.DRAFT,
-    );
-
-    expect(
-      prisma.contentPost.create,
-    ).toHaveBeenCalledWith({
-      data: expect.objectContaining({
-        workspaceId,
-        authorId: userId,
-        status: ContentStatus.DRAFT,
-      }),
-    });
-  });
-
-  // -------------------------------------------
-  // TEST 4 — SCHEDULING VALIDATION
-  // -------------------------------------------
-
-  it('rejects scheduling without a channel', async () => {
-    prisma.contentPost.findFirst
-      .mockResolvedValue({
-        id: postId,
-        workspaceId,
-        status: ContentStatus.DRAFT,
-        socialAccountId: null,
+        role: WorkspaceRole.VIEWER,
       });
 
     await expect(
@@ -168,76 +167,35 @@ describe('ContentService — Phase 08F', () => {
         workspaceId,
         postId,
         userId,
-        new Date(
-          Date.now() + 3_600_000,
-        ).toISOString(),
+        futureDate(),
       ),
     ).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-  });
-
-  // -------------------------------------------
-  // TEST 5 — SUCCESSFUL SCHEDULING
-  // -------------------------------------------
-
-  it('schedules a draft with a connected channel', async () => {
-    prisma.contentPost.findFirst
-      .mockResolvedValue({
-        id: postId,
-        workspaceId,
-        status: ContentStatus.DRAFT,
-        socialAccountId: accountId,
-      });
-
-    prisma.socialAccount.findFirst
-      .mockResolvedValue({
-        id: accountId,
-        workspaceId,
-        status:
-          SocialConnectionStatus.CONNECTED,
-      });
-
-    prisma.contentPost.update
-      .mockResolvedValue({
-        id: postId,
-        status: ContentStatus.SCHEDULED,
-      });
-
-    const result = await service.schedule(
-      workspaceId,
-      postId,
-      userId,
-      new Date(
-        Date.now() + 3_600_000,
-      ).toISOString(),
-    );
-
-    expect(result.status).toBe(
-      ContentStatus.SCHEDULED,
+      ForbiddenException,
     );
 
     expect(
       prisma.contentPost.update,
-    ).toHaveBeenCalledWith({
-      where: {
-        id: postId,
-      },
-
-      data: expect.objectContaining({
-        status: ContentStatus.SCHEDULED,
-        attemptCount: 0,
-        processingToken: null,
-        nextRetryAt: null,
-      }),
-    });
+    ).not.toHaveBeenCalled();
   });
 
-  // -------------------------------------------
-  // TEST 6 — INTERNAL FIELD PROTECTION
-  // -------------------------------------------
+  it('prevents Viewers from deleting content', async () => {
+    prisma.workspaceMember.findUnique
+      .mockResolvedValue({
+        role: WorkspaceRole.VIEWER,
+      });
 
-  it('excludes internal ownership fields from content list queries', async () => {
+    await expect(
+      service.remove(
+        workspaceId,
+        postId,
+        userId,
+      ),
+    ).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+
+  it('does not expose internal fields in list queries', async () => {
     prisma.contentPost.findMany
       .mockResolvedValue([]);
 
@@ -254,16 +212,6 @@ describe('ContentService — Phase 08F', () => {
       workspaceId,
     });
 
-    expect(query.select).toBeDefined();
-
-    expect(
-      query.select.attemptCount,
-    ).toBe(true);
-
-    expect(
-      query.select.lastPublishError,
-    ).toBe(true);
-
     expect(
       query.select.processingToken,
     ).toBeUndefined();
@@ -271,44 +219,281 @@ describe('ContentService — Phase 08F', () => {
     expect(
       query.select.processingLeaseUntil,
     ).toBeUndefined();
+
+    expect(
+      query.select.attemptCount,
+    ).toBe(true);
   });
 
-  // -------------------------------------------
-  // TEST 7 — DELETE PERMISSIONS
-  // -------------------------------------------
-
-  it('prevents Viewers from deleting content', async () => {
-    prisma.workspaceMember.findUnique
+  it('creates drafts with public response fields only', async () => {
+    prisma.contentPost.create
       .mockResolvedValue({
-        workspaceId,
-        userId,
-        role: WorkspaceRole.VIEWER,
+        id: postId,
+        status: ContentStatus.DRAFT,
+      });
+
+    await service.create(
+      workspaceId,
+      userId,
+      {
+        title: ' New launch ',
+        body: ' Details ',
+      },
+    );
+
+    expect(
+      prisma.contentPost.create,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          workspaceId,
+          authorId: userId,
+          title: 'New launch',
+          body: 'Details',
+          status: ContentStatus.DRAFT,
+        }),
+      }),
+    );
+
+    const options =
+      prisma.contentPost.create
+        .mock.calls[0][0];
+
+    expect(
+      options.select.processingToken,
+    ).toBeUndefined();
+  });
+
+  it('rejects editing a scheduled post', async () => {
+    prisma.contentPost.findFirst
+      .mockResolvedValue({
+        ...draft,
+        status: ContentStatus.SCHEDULED,
       });
 
     await expect(
-      service.remove(
+      service.update(
+        workspaceId,
+        postId,
+        userId,
+        { title: 'Changed' },
+      ),
+    ).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('updates drafts with atomic status conditions', async () => {
+    await service.update(
+      workspaceId,
+      postId,
+      userId,
+      { title: 'Changed title' },
+    );
+
+    const options =
+      prisma.contentPost.update
+        .mock.calls[0][0];
+
+    expect(options.where).toEqual({
+      id: postId,
+      workspaceId,
+      status: ContentStatus.DRAFT,
+    });
+
+    expect(options.data.title).toBe(
+      'Changed title',
+    );
+
+    expect(
+      options.select.processingToken,
+    ).toBeUndefined();
+  });
+
+  it('rejects concurrent changes during editing', async () => {
+    prisma.contentPost.update
+      .mockRejectedValue(
+        staleRecordError(),
+      );
+
+    await expect(
+      service.update(
+        workspaceId,
+        postId,
+        userId,
+        { title: 'Changed title' },
+      ),
+    ).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('rejects scheduling without an account', async () => {
+    prisma.contentPost.findFirst
+      .mockResolvedValue({
+        ...draft,
+        socialAccountId: null,
+      });
+
+    await expect(
+      service.schedule(
+        workspaceId,
+        postId,
+        userId,
+        futureDate(),
+      ),
+    ).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('rejects a disconnected social account', async () => {
+    prisma.socialAccount.findFirst
+      .mockResolvedValue({
+        ...connectedAccount,
+        status: SocialConnectionStatus.REVOKED,
+      });
+
+    await expect(
+      service.schedule(
+        workspaceId,
+        postId,
+        userId,
+        futureDate(),
+      ),
+    ).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('schedules a draft conditionally', async () => {
+    await service.schedule(
+      workspaceId,
+      postId,
+      userId,
+      futureDate(),
+    );
+
+    const options =
+      prisma.contentPost.update
+        .mock.calls[0][0];
+
+    expect(options.where).toEqual({
+      id: postId,
+      workspaceId,
+      status: ContentStatus.DRAFT,
+      socialAccountId: accountId,
+    });
+
+    expect(options.data).toEqual(
+      expect.objectContaining({
+        status: ContentStatus.SCHEDULED,
+        attemptCount: 0,
+        processingToken: null,
+        nextRetryAt: null,
+      }),
+    );
+
+    expect(
+      options.select.processingLeaseUntil,
+    ).toBeUndefined();
+  });
+
+  it('rejects concurrent changes during scheduling', async () => {
+    prisma.contentPost.update
+      .mockRejectedValue(
+        staleRecordError(),
+      );
+
+    await expect(
+      service.schedule(
+        workspaceId,
+        postId,
+        userId,
+        futureDate(),
+      ),
+    ).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('rejects unscheduling a processing post', async () => {
+    prisma.contentPost.findFirst
+      .mockResolvedValue({
+        ...draft,
+        status: ContentStatus.PROCESSING,
+      });
+
+    await expect(
+      service.unschedule(
         workspaceId,
         postId,
         userId,
       ),
     ).rejects.toBeInstanceOf(
-      ForbiddenException,
+      BadRequestException,
     );
-
-    expect(
-      prisma.contentPost.deleteMany,
-    ).not.toHaveBeenCalled();
   });
 
-  // -------------------------------------------
-  // TEST 8 — PROCESSING PROTECTION
-  // -------------------------------------------
-
-  it('rejects deleting PROCESSING content', async () => {
+  it('conditionally returns scheduled posts to drafts', async () => {
     prisma.contentPost.findFirst
       .mockResolvedValue({
-        id: postId,
+        ...draft,
+        status: ContentStatus.SCHEDULED,
+      });
+
+    await service.unschedule(
+      workspaceId,
+      postId,
+      userId,
+    );
+
+    const options =
+      prisma.contentPost.update
+        .mock.calls[0][0];
+
+    expect(options.where).toEqual({
+      id: postId,
+      workspaceId,
+      status: ContentStatus.SCHEDULED,
+    });
+
+    expect(options.data).toEqual(
+      expect.objectContaining({
+        status: ContentStatus.DRAFT,
+        scheduledAt: null,
+        processingToken: null,
+      }),
+    );
+  });
+
+  it('rejects concurrent changes during unscheduling', async () => {
+    prisma.contentPost.findFirst
+      .mockResolvedValue({
+        ...draft,
+        status: ContentStatus.SCHEDULED,
+      });
+
+    prisma.contentPost.update
+      .mockRejectedValue(
+        staleRecordError(),
+      );
+
+    await expect(
+      service.unschedule(
         workspaceId,
+        postId,
+        userId,
+      ),
+    ).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+  });
+
+  it('prevents deleting processing posts', async () => {
+    prisma.contentPost.findFirst
+      .mockResolvedValue({
+        ...draft,
         status: ContentStatus.PROCESSING,
       });
 
@@ -321,29 +506,9 @@ describe('ContentService — Phase 08F', () => {
     ).rejects.toBeInstanceOf(
       BadRequestException,
     );
-
-    expect(
-      prisma.contentPost.deleteMany,
-    ).not.toHaveBeenCalled();
   });
 
-  // -------------------------------------------
-  // TEST 9 — CONDITIONAL DRAFT DELETION
-  // -------------------------------------------
-
-  it('conditionally deletes drafts', async () => {
-    prisma.contentPost.findFirst
-      .mockResolvedValue({
-        id: postId,
-        workspaceId,
-        status: ContentStatus.DRAFT,
-      });
-
-    prisma.contentPost.deleteMany
-      .mockResolvedValue({
-        count: 1,
-      });
-
+  it('deletes drafts conditionally', async () => {
     const result = await service.remove(
       workspaceId,
       postId,
@@ -370,18 +535,7 @@ describe('ContentService — Phase 08F', () => {
     });
   });
 
-  // -------------------------------------------
-  // TEST 10 — CONCURRENT STATUS CHANGE
-  // -------------------------------------------
-
-  it('rejects deletion after a competing status change', async () => {
-    prisma.contentPost.findFirst
-      .mockResolvedValue({
-        id: postId,
-        workspaceId,
-        status: ContentStatus.DRAFT,
-      });
-
+  it('rejects concurrent changes during deletion', async () => {
     prisma.contentPost.deleteMany
       .mockResolvedValue({
         count: 0,

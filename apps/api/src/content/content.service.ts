@@ -1,3 +1,4 @@
+
 import {
   BadRequestException,
   ForbiddenException,
@@ -15,6 +16,46 @@ import { PrismaService } from '../prisma/prisma.service.js';
 
 import { CreateContentDto } from './dto/create-content.dto.js';
 import { UpdateContentDto } from './dto/update-content.dto.js';
+
+// Only expose fields intended for the frontend.
+// Never return processing ownership tokens.
+const PUBLIC_POST_SELECT = {
+  id: true,
+  workspaceId: true,
+  authorId: true,
+  socialAccountId: true,
+  title: true,
+  body: true,
+  status: true,
+  scheduledAt: true,
+  processedAt: true,
+  lastPublishError: true,
+  attemptCount: true,
+  processingStartedAt: true,
+  lastAttemptAt: true,
+  nextRetryAt: true,
+  createdAt: true,
+  updatedAt: true,
+  socialAccount: {
+    select: {
+      id: true,
+      provider: true,
+      displayName: true,
+      status: true,
+    },
+  },
+} as const;
+
+function isRecordNotFound(
+  error: unknown,
+): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    error.code === 'P2025'
+  );
+}
 
 @Injectable()
 export class ContentService {
@@ -38,6 +79,9 @@ export class ContentService {
             workspaceId,
             userId,
           },
+        },
+        select: {
+          role: true,
         },
       });
 
@@ -74,6 +118,10 @@ export class ContentService {
           id: accountId,
           workspaceId,
         },
+        select: {
+          id: true,
+          status: true,
+        },
       });
 
     if (!account) {
@@ -95,7 +143,7 @@ export class ContentService {
   }
 
   // -------------------------------------------
-  // FIND CONTENT
+  // FIND POST INSIDE WORKSPACE
   // -------------------------------------------
 
   private async findPost(
@@ -107,6 +155,11 @@ export class ContentService {
         where: {
           id: postId,
           workspaceId,
+        },
+        select: {
+          id: true,
+          status: true,
+          socialAccountId: true,
         },
       });
 
@@ -132,54 +185,20 @@ export class ContentService {
       userId,
     );
 
-    // Return only fields needed by Content Studio.
-    // Internal ownership tokens and leases are
-    // intentionally excluded.
     return this.prisma.contentPost.findMany({
       where: {
         workspaceId,
       },
-
-      select: {
-        id: true,
-        workspaceId: true,
-        authorId: true,
-        socialAccountId: true,
-
-        title: true,
-        body: true,
-        status: true,
-
-        scheduledAt: true,
-        processedAt: true,
-        lastPublishError: true,
-
-        attemptCount: true,
-        processingStartedAt: true,
-        lastAttemptAt: true,
-        nextRetryAt: true,
-
-        createdAt: true,
-        updatedAt: true,
-
-        socialAccount: {
-          select: {
-            id: true,
-            provider: true,
-            displayName: true,
-            status: true,
-          },
-        },
-      },
-
-      orderBy: {
-        createdAt: 'desc',
-      },
+      select: PUBLIC_POST_SELECT,
+      orderBy: [
+        { createdAt: 'desc' },
+        { id: 'desc' },
+      ],
     });
   }
 
   // -------------------------------------------
-  // CREATE CONTENT
+  // CREATE DRAFT
   // -------------------------------------------
 
   async create(
@@ -219,11 +238,12 @@ export class ContentService {
           dto.socialAccountId ?? null,
         status: ContentStatus.DRAFT,
       },
+      select: PUBLIC_POST_SELECT,
     });
   }
 
   // -------------------------------------------
-  // UPDATE DRAFT CONTENT
+  // UPDATE DRAFT
   // -------------------------------------------
 
   async update(
@@ -274,28 +294,40 @@ export class ContentService {
       );
     }
 
-    return this.prisma.contentPost.update({
-      where: {
-        id: postId,
-      },
+    try {
+      // Prisma checks all WHERE conditions during
+      // the update, not just during the earlier read.
+      return await this.prisma.contentPost.update({
+        where: {
+          id: postId,
+          workspaceId,
+          status: ContentStatus.DRAFT,
+        },
+        data: {
+          ...(title !== undefined
+            ? { title }
+            : {}),
+          ...(body !== undefined
+            ? { body }
+            : {}),
+          ...(dto.socialAccountId !== undefined
+            ? {
+                socialAccountId:
+                  dto.socialAccountId,
+              }
+            : {}),
+        },
+        select: PUBLIC_POST_SELECT,
+      });
+    } catch (error: unknown) {
+      if (isRecordNotFound(error)) {
+        throw new BadRequestException(
+          'Content changed. Refresh and try again.',
+        );
+      }
 
-      data: {
-        ...(title !== undefined
-          ? { title }
-          : {}),
-
-        ...(body !== undefined
-          ? { body }
-          : {}),
-
-        ...(dto.socialAccountId !== undefined
-          ? {
-              socialAccountId:
-                dto.socialAccountId,
-            }
-          : {}),
-      },
-    });
+      throw error;
+    }
   }
 
   // -------------------------------------------
@@ -338,7 +370,6 @@ export class ContentService {
       post.socialAccountId,
     );
 
-    // Scheduling requires a timezone.
     if (
       !/(Z|[+-]\d{2}:\d{2})$/i.test(
         scheduledAt,
@@ -353,38 +384,49 @@ export class ContentService {
 
     if (
       Number.isNaN(date.getTime()) ||
-      date.getTime() <= Date.now() + 60000
+      date.getTime() <= Date.now() + 60_000
     ) {
       throw new BadRequestException(
         'Choose a time at least one minute in the future',
       );
     }
 
-    // Reset reliability metadata for a new cycle.
-    return this.prisma.contentPost.update({
-      where: {
-        id: postId,
-      },
+    try {
+      return await this.prisma.contentPost.update({
+        where: {
+          id: postId,
+          workspaceId,
+          status: ContentStatus.DRAFT,
+          socialAccountId:
+            post.socialAccountId,
+        },
+        data: {
+          status: ContentStatus.SCHEDULED,
+          scheduledAt: date,
+          processedAt: null,
+          lastPublishError: null,
+          attemptCount: 0,
+          processingToken: null,
+          processingLeaseUntil: null,
+          processingStartedAt: null,
+          lastAttemptAt: null,
+          nextRetryAt: null,
+        },
+        select: PUBLIC_POST_SELECT,
+      });
+    } catch (error: unknown) {
+      if (isRecordNotFound(error)) {
+        throw new BadRequestException(
+          'Content changed before scheduling. Refresh and try again.',
+        );
+      }
 
-      data: {
-        status: ContentStatus.SCHEDULED,
-        scheduledAt: date,
-
-        processedAt: null,
-        lastPublishError: null,
-
-        attemptCount: 0,
-        processingToken: null,
-        processingLeaseUntil: null,
-        processingStartedAt: null,
-        lastAttemptAt: null,
-        nextRetryAt: null,
-      },
-    });
+      throw error;
+    }
   }
 
   // -------------------------------------------
-  // RETURN SCHEDULED OR FAILED CONTENT TO DRAFT
+  // UNSCHEDULE OR RECOVER FAILED POST
   // -------------------------------------------
 
   async unschedule(
@@ -412,30 +454,40 @@ export class ContentService {
       );
     }
 
-    return this.prisma.contentPost.update({
-      where: {
-        id: postId,
-      },
+    try {
+      return await this.prisma.contentPost.update({
+        where: {
+          id: postId,
+          workspaceId,
+          status: post.status,
+        },
+        data: {
+          status: ContentStatus.DRAFT,
+          scheduledAt: null,
+          processedAt: null,
+          lastPublishError: null,
+          attemptCount: 0,
+          processingToken: null,
+          processingLeaseUntil: null,
+          processingStartedAt: null,
+          lastAttemptAt: null,
+          nextRetryAt: null,
+        },
+        select: PUBLIC_POST_SELECT,
+      });
+    } catch (error: unknown) {
+      if (isRecordNotFound(error)) {
+        throw new BadRequestException(
+          'Content changed before unscheduling. Refresh and try again.',
+        );
+      }
 
-      data: {
-        status: ContentStatus.DRAFT,
-        scheduledAt: null,
-
-        processedAt: null,
-        lastPublishError: null,
-
-        attemptCount: 0,
-        processingToken: null,
-        processingLeaseUntil: null,
-        processingStartedAt: null,
-        lastAttemptAt: null,
-        nextRetryAt: null,
-      },
-    });
+      throw error;
+    }
   }
 
   // -------------------------------------------
-  // DELETE CONTENT SAFELY
+  // SAFE CONTENT DELETION
   // -------------------------------------------
 
   async remove(
@@ -454,8 +506,6 @@ export class ContentService {
       postId,
     );
 
-    // Do not delete scheduled, processing,
-    // or already simulated content.
     if (
       post.status !== ContentStatus.DRAFT &&
       post.status !== ContentStatus.FAILED
@@ -465,8 +515,6 @@ export class ContentService {
       );
     }
 
-    // Conditional deletion protects against
-    // a concurrent status change.
     const result =
       await this.prisma.contentPost.deleteMany({
         where: {
