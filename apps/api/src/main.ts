@@ -1,34 +1,70 @@
 
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
-import { ValidationPipe } from '@nestjs/common';
+import {
+  Logger,
+  ValidationPipe,
+} from '@nestjs/common';
 
 import { AppModule } from './app.module.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const logger = new Logger('Bootstrap');
+
+  const app =
+    await NestFactory.create(AppModule);
 
   app.enableShutdownHooks();
 
-  const configService = app.get(ConfigService);
+  const config = app.get(ConfigService);
 
   const port = Number(
-    configService.get<string>('API_PORT') ?? '4000',
+    config.get<string>('API_PORT') ??
+    config.get<string>('PORT') ??
+    '4000',
   );
 
   const frontendUrl =
-    configService.getOrThrow<string>('FRONTEND_URL');
+    config.getOrThrow<string>(
+      'FRONTEND_URL',
+    );
 
-  // API prefix
+  if (
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    throw new Error(
+      'Invalid API port configuration',
+    );
+  }
+
+  // -------------------------------------------
+  // API ROUTES
+  // -------------------------------------------
+
   app.setGlobalPrefix('api/v1');
 
-  // Enable frontend communication
+  // -------------------------------------------
+  // CORS
+  // -------------------------------------------
+
   app.enableCors({
     origin: frontendUrl,
     credentials: true,
+    methods: [
+      'GET',
+      'POST',
+      'PATCH',
+      'DELETE',
+      'OPTIONS',
+    ],
   });
 
-  // Validate incoming requests
+  // -------------------------------------------
+  // REQUEST VALIDATION
+  // -------------------------------------------
+
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -37,10 +73,19 @@ async function bootstrap() {
     }),
   );
 
-  await app.listen(port);
+  // -------------------------------------------
+  // START SERVER
+  // -------------------------------------------
 
-  console.log(
-    `PostPilot API running on http://localhost:${port}/api/v1`,
+  // 0.0.0.0 permits the hosting platform
+  // to reach the service inside its container.
+  await app.listen(
+    port,
+    '0.0.0.0',
+  );
+
+  logger.log(
+    `PostPilot API listening on port ${port}`,
   );
 }
 
